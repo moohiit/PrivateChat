@@ -1,62 +1,105 @@
-# PrivateChat — Security & Threat Model
+# PrivateChat: security model
 
-PrivateChat is end-to-end encrypted: message content is encrypted in the browser
-and the servers only ever relay/store ciphertext. This document states what is
-protected, what is not, and the residual risks.
+This document says what PrivateChat protects, what it does not, and what is planned. It describes the code in this repository as it is today. PrivateChat is a portfolio project. It has not had an independent security review and should not be relied on for anything that matters.
+
+## Summary
+
+- Message text and the contents of photos, voice notes and files are encrypted in the browser. The servers relay and store them as ciphertext and store no key that can decrypt them.
+- The servers can see metadata: who talks to whom and when, file names, types and sizes, reactions, and who is online.
+- The server stores only an encrypted copy of your private key and never the key itself. It does see your passphrase during sign-up and sign-in, so it has to be trusted not to keep it. This is the main limit of the current design; the fix is described under [Known limits and next steps](#known-limits-and-next-steps).
+- The servers are trusted to relay honestly. Encryption stops them reading messages; it does not stop them dropping, replaying or reordering them.
+
+There are three servers: the Next.js app on Vercel (pages, sign-in, key and token routes), a Cloudflare Worker with Durable Objects and R2 (realtime relay, conversation list, media), and a Turso database (accounts).
 
 ## Cryptography
-- **Identity keys:** ECDH P-256 keypair generated in the browser (Web Crypto).
-- **Key agreement:** ECDH → HKDF-SHA256 (salted by the conversation id) → a
-  per-conversation **AES-256-GCM** key. Both parties derive the same key; it is
-  never transmitted.
-- **Messages:** AES-256-GCM with a fresh 96-bit IV per message.
-- **Private key at rest:** wrapped with PBKDF2(passphrase, 310k iters) → AES-GCM,
-  stored in IndexedDB. The unwrapped key is non-extractable.
-- **Auth:** passphrase hashed server-side with **Argon2id**.
 
-## What the servers can and cannot see
-| | Vercel (Next API) | PartyKit (relay) | Turso (DB) |
+| Purpose | What is used |
+|---|---|
+| Identity key | ECDH P-256 key pair, generated in the browser with Web Crypto. |
+| Conversation key | ECDH between my private key and the contact's public key, then HKDF-SHA256 with the conversation id as salt, giving one AES-256-GCM key per conversation. Both sides compute it; it is never sent. |
+| Messages | AES-256-GCM with a fresh random 96-bit IV per message. No additional authenticated data. |
+| Media | The file bytes are encrypted with the conversation key (AES-256-GCM, fresh IV) and uploaded to R2. |
+| Private key at rest | Wrapped with AES-256-GCM under a key from PBKDF2-SHA256(passphrase, 16-byte random salt, 310,000 iterations). |
+| Sign-in | The passphrase is sent to the server over HTTPS and checked against an Argon2id hash (19 MiB, 2 passes). |
+
+The same two long-term keys are used for the life of a conversation, so there is no forward secrecy.
+
+## Where keys live
+
+- **Private key, wrapped.** In the browser's IndexedDB, and the same wrapped blob on the server (the `key_backups` table) so another device can restore it.
+- **Private key, unwrapped.** Only in the browser. It is imported as a non-extractable `CryptoKey`, held in memory, and also cached in IndexedDB so a reload does not ask for the passphrase again. Scripts running on the site's origin can use that key but cannot export it. It is removed on sign-out.
+- **Own public key.** Saved in IndexedDB when the account is created. This local copy, not the server's, is what the safety number uses.
+- **Contacts' public keys.** Fetched from the server and pinned in IndexedDB on first use (see below).
+- **Conversation keys.** Derived when needed and held in memory only.
+- **Passphrase.** Not stored anywhere. It is sent to the server at sign-up and at every sign-in.
+
+## What the servers can see
+
+| | Next.js app (Vercel) | Worker, Durable Objects, R2 (Cloudflare) | Database (Turso) |
 |---|---|---|---|
-| Message plaintext | ❌ never | ❌ never | ❌ never |
-| Private keys | ❌ never | ❌ never | ❌ never |
-| Message ciphertext | — | ✅ relays; stores if persist ON | ❌ |
-| Public keys, usernames | ✅ | ✅ (ids) | ✅ |
-| Encrypted key backup | ✅ (ciphertext) | — | ✅ (ciphertext) |
-| Metadata (who/when) | ✅ | ✅ | partial |
+| Message text | no | ciphertext only | no |
+| Contents of photos, voice notes, files | no | ciphertext only | no |
+| File name, type, size, image dimensions, audio length | no | yes, in the clear | no |
+| Reactions (which emoji, on which message, by whom) | no | yes | no |
+| Who talks to whom, when, how often, message sizes | partly (who requests a room ticket) | yes | no |
+| Who is online; typing and read receipts | no | yes | no |
+| Contact list and unread counts | no | yes | no |
+| Username, display name, avatar, public key | yes | user ids and usernames | yes |
+| Passphrase | **yes, in transit at sign-up and sign-in; not stored** | no | only an Argon2id hash |
+| Private key | only the wrapped copy | no | only the wrapped copy |
 
-## Protections in place
-- **Transport auth:** short-lived HS256 JWTs. A `connect` token (5 min) authorizes
-  the lobby; a `conversation` ticket (10 min) authorizes a specific room and is
-  membership-bound — the room only accepts a ticket whose `cid` equals the room id.
-- **Unguessable room ids:** `HMAC-SHA256(JWT_SECRET, sorted(userIdA,userIdB))`.
-- **MITM on key exchange:** mitigated by the per-conversation **safety number**
-  (compare out-of-band). Without it, a malicious server could swap public keys.
-- **Cookies:** `httpOnly`, `Secure` (prod), `SameSite=Lax`.
-- **CSRF:** SameSite cookies + JSON content-type (forces CORS preflight) + an
-  Origin-check middleware on `/api` POST.
-- **Security headers:** CSP (locks connections to self + the PartyKit host),
-  `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`,
-  and HSTS in production.
-- **Rate limiting:** best-effort in-memory limits on signup/login; Argon2 cost
-  further throttles brute-force.
-- **Payload caps:** conversation room drops oversized ciphertext frames.
-- **Persistence:** opt-in per conversation; stored blobs are ciphertext only and
-  can be cleared.
+"Ciphertext only" means the server holds bytes it has no key for. It does not mean nothing can be learned: sizes and timing are visible.
 
-## Residual risks / known limitations
-- **Metadata is visible** to Vercel + PartyKit (who talks to whom, and when),
-  even though content is not. Minimize logging.
-- **Encrypted key backup is server-held**, so it is subject to *offline*
-  passphrase brute-force. Use a strong passphrase. (Enables multi-device.)
-- **No forward secrecy** yet — a compromised long-term key can decrypt past
-  captured ciphertext. A Double Ratchet would fix this (stretch goal).
-- **Safety number not auto-enforced** — users must choose to verify.
-- **Rate limiting is per-instance** on serverless; for production use a shared
-  store (e.g. Upstash Redis).
-- **CSP allows `'unsafe-inline'` scripts** (no nonce yet) — nonce-based CSP is the
-  next hardening step.
-- **Trust-on-first-use** for public keys; no key transparency/rotation log.
+## Verifying a contact
 
-## Reporting
-This is a learning/portfolio project. For real-world use, commission an
-independent cryptographic review before trusting it with sensitive data.
+A server that hands out public keys could hand out its own instead and sit in the middle. Two mechanisms make that visible.
+
+**Safety number.** Each chat has a 60-digit number, a hash of the two public keys. It is computed on your device from your own public key as stored in your browser (not a copy fetched from the server) and the key pinned for your contact. If you and your contact read the same number to each other over another channel, neither key was swapped. A server cannot make the two numbers agree by lying about keys, because each side uses its own local key. The number says nothing about a compromised device, and nothing compares it for you: you have to do it.
+
+**Pinned keys (trust on first use).** The first public key your device sees for a contact is saved in IndexedDB. Every later session compares what the server returns with that pin. If it differs, the new key is not used: no conversation key is derived, the chat cannot be opened, and a warning shows the safety number for the new key. Messages flow again only after you accept it. PrivateChat has no key rotation, so a changed key should not occur in normal use. Pins are per browser; a new device starts with none and trusts the first key it is given, which is why comparing safety numbers still matters.
+
+**Restoring on a new device.** The key backup comes from the server together with the public key on record. After the passphrase unwraps the private key, the browser checks that the public key really belongs to it before saving anything. The private key is non-extractable, so the check is done with a throwaway key pair: `ECDH(private, ephemeralPublic)` must equal `ECDH(ephemeralPrivate, claimedPublic)`. If they differ, the restore is refused and nothing is written.
+
+## Saving and deleting
+
+Saving is off by default and is on only while both people in a conversation have switched it on.
+
+- **Saving off.** Messages are relayed and not written to storage by the Worker. For the conversation list the lobby keeps the time, sender, kind (text, photo, voice, file) and id of the last message, and no content. Unread counts and the contact list are kept either way.
+- **Saving on.** Message ciphertext is stored in the conversation's Durable Object, and the lobby also keeps the last message's ciphertext so the list can show a preview after the browser decrypts it.
+- **Deleting.** Deleting a message for everyone, or a disappearing message expiring, removes its stored ciphertext and its media object. Clearing a chat removes everything stored for it, including the media of stored messages. In each case the list preview is replaced by the previous stored message or removed. Switching saving off strips the ciphertext from the preview. Preview records written by earlier versions, which kept ciphertext for every conversation, are rewritten without it the next time they are read (when either person connects, or on the next activity in that conversation).
+- **Media.** Encrypted files have to be stored in R2 to be delivered, even with saving off. Those objects are removed when the message is deleted or expires, and otherwise by a 30-day lifecycle rule on the bucket (set up in [DEPLOY.md](DEPLOY.md)). Media sent with saving on is kept until deleted.
+- **Other clients.** Deleting removes the servers' copies and asks the other browser to remove its copy. It cannot undo what the other person already saw or copied.
+
+## Other protections
+
+- **Tokens.** Short-lived HS256 JWTs signed with a secret shared by the app and the Worker: a connect token (5 minutes) for the lobby and a conversation ticket (10 minutes) for one room and its media. The room accepts a ticket only if its conversation id equals the room id.
+- **Consent enforced on the server.** A ticket is issued only if the lobby confirms the two users have an accepted connection. If the lobby cannot be reached, no ticket is issued.
+- **Room ids.** `HMAC-SHA256(secret, sorted user ids)`, 128 bits, so they cannot be guessed from user ids.
+- **Session cookie.** `httpOnly`, `Secure` in production, `SameSite=Lax`, 7 days.
+- **Cross-site requests.** SameSite cookies, JSON bodies, and an Origin check on every `POST` under `/api`.
+- **Headers.** A Content Security Policy that allows connections only to the site itself and the Worker, `X-Frame-Options: DENY`, `nosniff`, a strict referrer policy, a permissions policy, and HSTS in production.
+- **Limits.** Sign-up and sign-in are rate limited per server instance; text frames over about 96 KB and uploads over 8 MB are rejected.
+
+## Known limits and next steps
+
+In rough order of importance.
+
+1. **The server sees the passphrase.** The same passphrase signs you in and wraps your private key, and the server stores the wrapped key. It does not keep the passphrase, but while it handles a sign-up or sign-in it holds both halves, so anyone who can run code in that server, or read its request bodies, could unwrap private keys. For the same reason this is not a zero-knowledge design.
+   *Fix:* derive two independent values from the passphrase in the browser (for example a slow KDF followed by HKDF with two labels). Send one as the login secret, which the server hashes as it hashes the passphrase today, and keep the other, which never leaves the browser, for wrapping the key. Existing accounts would be re-wrapped at their next sign-in.
+2. **A new device trusts the backup it is given.** The restore check proves the backup's public key matches its private key. It does not prove the backup is the one you uploaded. A server that had your passphrase (limit 1) could give a new device a different, self-consistent key pair. Contacts who already pinned your key would get a key-changed warning. Fixing limit 1 closes this as well.
+3. **Messages are not authenticated beyond AES-GCM.** AES-GCM guarantees that a ciphertext was made with the conversation key and was not altered. Nothing binds it to a sender, a message id, a time or a position. Both people hold the same key, and the "from" label, the order, edits, deletes, receipts, typing and reactions are whatever the relay says. A dishonest relay could replay an old message, reorder or drop messages, attribute a message to the other person, or issue deletes. It could not read messages or write new text.
+   *Fix:* pass the message id, sender and conversation id as AES-GCM additional data, and add a version marker for stored history.
+4. **No forward secrecy.** If a private key is ever exposed, every message captured from that conversation, past and future, can be decrypted. A ratchet would address this; it is a large change.
+5. **Metadata is in the clear.** See the table above. File name, type and size could be moved inside the encrypted payload.
+6. **The code is delivered by the server.** As with any web app, the JavaScript that does the encryption is served on each visit. A compromised host could serve different code. The CSP still allows inline scripts (`'unsafe-inline'`); a nonce-based policy is the next step there.
+7. **The unwrapped key is cached in the browser.** It is non-extractable, but a script injected into the page could use it while you are signed in.
+8. **Key wrapping strength.** PBKDF2 with 310,000 iterations is below the 600,000 that OWASP currently recommends for PBKDF2-HMAC-SHA256. The wrapped key is held by the server, so it can be guessed against offline; use a long passphrase. Raising the count needs a re-wrap at sign-in.
+9. **Sessions cannot be revoked.** Signing out deletes the cookie; the 7-day token stays valid if it was copied.
+10. **Rate limiting is per server instance** and covers only sign-up and sign-in. A shared store is needed for a real limit.
+11. **Uploads.** There is no per-user quota, and whether an upload is exempt from the 30-day cleanup is taken from the client's request.
+12. **Tokens travel in the URL query** to the Worker, so short-lived tokens appear in its request logs.
+13. **Requests to someone who is offline** are held in memory and can be lost if the lobby restarts first. This is a reliability gap, not a privacy one.
+
+## Reporting a problem
+
+Open an issue on the GitHub repository. Please leave real passphrases, keys and tokens out of it.

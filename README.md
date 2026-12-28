@@ -1,83 +1,111 @@
 # PrivateChat
 
-End-to-end encrypted private chat. Find people by unique username, connect via an
-accept-the-request handshake, and choose per conversation whether messages persist.
-The server is **zero-knowledge** — it never holds private keys or plaintext.
+One-to-one chat where messages, photos, voice notes and files are encrypted in the browser before they are sent, so the servers relay and store content they cannot read.
 
-See [ROADMAP.md](ROADMAP.md) for the full architecture and phased plan.
+**Live:** https://private-chat-taupe.vercel.app
+
+**See how it works:** https://private-chat-taupe.vercel.app/demo runs Alice and Bob side by side in one tab with the app's real encryption code, next to a pane showing what the server receives. One button makes the server swap a public key so you can watch the safety numbers stop matching. No account and no network needed.
+
+| The landing page | The demo: what each person reads and what the server gets | The demo: a swapped key is caught |
+|---|---|---|
+| ![Landing page](docs/screenshots/landing.jpg) | ![Alice and Bob chatting next to the server's view of the same messages](docs/screenshots/demo.jpg) | ![Alice's screen warning that Bob's key has changed](docs/screenshots/demo-key-changed.jpg) |
+
+## What it does
+
+- **Accounts by username.** You find someone by their exact username and send a request. A chat exists only after they accept; the server refuses to open a room for two people who have not connected.
+- **Encryption in the browser.** Each account has an ECDH P-256 key pair made by Web Crypto. Two people derive a shared AES-256-GCM key (ECDH, then HKDF salted with the conversation id). Message text and file bytes are encrypted with it before they leave the device.
+- **Keys you can check.** Each chat shows a 60-digit safety number, computed on your device from your own key and the key saved for your contact. The first key seen for a contact is pinned; if the server ever returns a different one, the chat is blocked with a warning until you accept it.
+- **Saved or not, per chat.** By default the server relays messages and keeps none of them. If both people switch saving on, the ciphertext is stored so history survives a reload.
+- **Also:** photos, voice notes and files (encrypted, stored in R2), replies, reactions, edit, delete for everyone, disappearing messages, unread counts, profiles, restore on a new device from an encrypted key backup.
+
+## What the server can and cannot see
+
+The server cannot read message text or the contents of files. It can see who talks to whom and when, file names, types and sizes, reactions, and who is online. It stores an encrypted copy of your private key and never the key itself; it does see your passphrase while you sign in, so it has to be trusted not to keep it.
+
+[SECURITY.md](SECURITY.md) has the full list, the limits of the design, and what is planned next. This is a portfolio project and has not had an independent security review.
 
 ## Stack
-- **Next.js** (App Router, TypeScript, Tailwind) on **Vercel** — UI + auth/key API routes
-- **PartyKit** (Cloudflare Durable Objects) — realtime relay, presence, ciphertext persistence
-- **Turso** (libSQL) — identity registry only (username → public key)
-- **Web Crypto** (ECDH P-256 + AES-256-GCM) — all encryption happens in the browser
+
+- **Next.js 16** (App Router, TypeScript, Tailwind 4) on **Vercel**: pages and the sign-in, key and token API routes.
+- **Cloudflare Worker** with two Durable Object classes ([PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver), deployed with Wrangler): the lobby (presence, requests, conversation list) and one room per conversation. Encrypted media goes to **R2**.
+- **Turso** (libSQL): accounts, public keys, passphrase hashes (Argon2id) and encrypted key backups. No messages.
+- **Web Crypto** in the browser: ECDH P-256, HKDF-SHA256, AES-256-GCM, PBKDF2. No crypto libraries.
 
 ## Local development
 
+You need Node.js 22.19 or newer (Wrangler's requirement; Next.js alone needs 20.9). No Cloudflare, Turso or Vercel account is needed to run it locally.
+
 ### 1. Install
+
 ```bash
 npm install
 ```
 
-### 2. Configure env
-A local `.env` is already created (file-based libSQL + a generated `JWT_SECRET`).
-For production, copy `.env.example` and fill in a remote Turso URL/token. To generate a
-fresh secret:
+### 2. Configure
+
+Two files, both git-ignored. They must contain the same `JWT_SECRET`.
+
 ```bash
+cp .env.example .env
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 ```
 
-### 3. Migrate the database
+Paste the generated value into `.env` as `JWT_SECRET=...`, then create `.dev.vars` (read by the Worker under `wrangler dev`) with the same value:
+
 ```bash
-npm run migrate   # creates the users table (idempotent)
+echo "JWT_SECRET=<the same value>" > .dev.vars
 ```
 
-### 4. Run (two processes)
+`.env.example` already points the database at a local file (`file:./local.db`) and the realtime host at `127.0.0.1:8787`, which is where `wrangler dev` listens.
+
+### 3. Create the database tables
+
 ```bash
-npm run party:dev   # PartyKit realtime server on http://127.0.0.1:1999
-npm run dev         # Next.js app on http://localhost:3000
+npm run migrate
 ```
 
-## Production deploy
-See **[DEPLOY.md](DEPLOY.md)** for the full guide (Vercel + PartyKit + Turso, shared
-`JWT_SECRET`, env wiring) and **[SECURITY.md](SECURITY.md)** for the threat model.
+### 4. Run (two terminals)
 
-## Design
-Custom brand system in [src/app/globals.css](src/app/globals.css): an "encrypted
-terminal, modern glass" look — deep ink background, phosphor-lime accent, monospace
-identifiers, glass cards, subtle grid + glow. Mobile-first and fully responsive.
+```bash
+npm run party:dev   # the Worker: http://127.0.0.1:8787 (Durable Objects and R2 are simulated locally)
+npm run dev         # the app:    http://localhost:3000
+```
+
+Open two different browsers (or one normal and one private window), create two accounts, send a request from one and accept it in the other.
+
+## Checks
+
+```bash
+npm run lint
+npm run typecheck          # the app
+npm run party:typecheck    # the Worker
+npm test                   # standalone checks: crypto, key backup, preview rules
+npm run test:realtime      # needs `npm run party:dev` and the database from .env
+npm run test:api           # needs the Worker and the app; set APP_URL if not on :3000
+```
+
+`npm test` runs without any server and is what CI runs, together with lint, both type checks and a production build ([.github/workflows/ci.yml](.github/workflows/ci.yml)). The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, saving, media, unread counts and previews, reactions, disappearing messages, edits and profiles.
+
+## Deploying
+
+[DEPLOY.md](DEPLOY.md) covers Turso, the Worker (including the R2 bucket and its lifecycle rule), Vercel, and the two health endpoints for an uptime monitor.
 
 ## Status
-**Phases 0–8 complete** (unread badges deferred; deploy steps documented in DEPLOY.md).
-- Phase 0: scaffold, deps, PartyKit skeleton, Turso client + migration, env.
-- Phase 1: signup/login/logout/me + username lookup + PartyKit connect-token APIs;
-  client-side ECDH keygen, passphrase-wrapped private key in IndexedDB; signup/login UI.
-- Phase 2: PartyKit lobby with JWT-authenticated connections + live presence
-  (snapshot / online / offline); responsive branded UI.
-- Phase 3: chat-request handshake (send/accept/reject, offline delivery), stable
-  HMAC conversation id, unified LobbyProvider + Dashboard UI.
-- Phase 4: ECDH -> HKDF -> AES-256-GCM per-conversation key agreement, in-memory
-  keystore, and a verifiable 60-digit safety number per conversation.
-- Phase 5: membership-authorized conversation rooms; end-to-end encrypted messaging
-  (encrypt on send / decrypt on receive), delivery/read receipts, typing, peer
-  presence, and a full ChatView. Server relays ciphertext only.
-- Phase 6: per-conversation persistence toggle (both must opt in), ciphertext-only
-  history in DO storage with replay-on-join and clear-history; key-unlock gate so
-  the private key survives page reloads (passphrase prompt only when needed).
-- Multi-device: zero-knowledge encrypted key backup (restore on any device with
-  the passphrase).
-- Phase 7: server-authoritative conversation list (symmetric for both parties,
-  survives reload/new device), peer presence dots, accessibility + responsive polish.
-- Privacy: opt-in public discoverability (default off — hidden from the "Online now"
-  browse list); still reachable by username search; contact-aware presence so people
-  you already chat with see each other online even when hidden.
-- Phase 8: hardening — security headers/CSP, CSRF origin-check proxy, auth rate limiting,
-  payload caps, threat model (SECURITY.md) + deploy guide (DEPLOY.md).
 
-Verify scripts:
-- Realtime (needs `npm run party:dev`): `npx tsx scripts/presence-check.ts`,
-  `npx tsx scripts/handshake-check.ts`, `npx tsx scripts/messaging-check.ts`,
-  `npx tsx scripts/persistence-check.ts`.
-- Standalone: `npx tsx scripts/crypto-check.ts`, `npx tsx scripts/keybackup-check.ts`.
+Working and deployed: accounts, the request handshake, encrypted text and media, saving per conversation, delete, edit, reactions, replies, disappearing messages, unread counts, profiles, multi-device restore, safety numbers with key pinning, and the in-browser demo.
 
-All phases complete. To ship it, follow [DEPLOY.md](DEPLOY.md).
+Known gaps, in the order they matter (details in [SECURITY.md](SECURITY.md) and [ROADMAP.md](ROADMAP.md)):
+
+- The passphrase is sent to the server at sign-in. The fix is to derive a separate login secret in the browser.
+- Messages are not authenticated beyond AES-GCM, and there is no forward secrecy.
+- File names, types and sizes are not encrypted.
+- Chat requests to someone who is offline are held in memory and can be lost if the server restarts before they connect.
+- No account deletion, no blocking, no shared rate limiter.
+
+## Design
+
+A custom look defined in [src/app/globals.css](src/app/globals.css): dark background, lime accent, monospace for identifiers, thin-bordered glass cards. Built mobile-first.
+
+## License
+
+[MIT](LICENSE)
