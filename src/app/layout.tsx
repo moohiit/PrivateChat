@@ -1,6 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import {
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_TITLE,
+  SITE_URL,
+  shareMetadata,
+} from "@/lib/site";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -12,10 +19,18 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// Icons come from files next to this one (favicon.ico, icon.svg,
+// apple-icon.png); the share image is the static public/og.png.
 export const metadata: Metadata = {
-  title: "PrivateChat — end-to-end encrypted",
-  description:
-    "Private, end-to-end encrypted chat. Connect by username, accept the request, and choose whether messages persist. Zero-knowledge by design.",
+  metadataBase: SITE_URL,
+  title: { default: SITE_TITLE, template: `%s · ${SITE_NAME}` },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  ...shareMetadata({
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    path: "/",
+  }),
 };
 
 export const viewport: Viewport = {
