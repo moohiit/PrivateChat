@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+# A newer run for the same branch or pull request replaces the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, types, checks, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          # Wrangler needs Node 22.19 or newer.
+          node-version: 22
+          cache: npm
+
+      # No install scripts: every native dependency ships a prebuilt binary.
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck (app)
+        run: npm run typecheck
+
+      - name: Typecheck (Worker)
+        run: npm run party:typecheck
+
+      # Standalone checks: crypto, key backup, conversation-list preview rules.
+      # The realtime checks need a running Worker and are not part of CI yet.
+      - name: Checks
+        run: npm test
+
+      # Placeholder values only: the build imports the server modules, which
+      # read these, but nothing connects anywhere. None of them is a secret.
+      - name: Build
+        run: npm run build
+        env:
+          TURSO_DATABASE_URL: "file:./ci-build.db"
+          JWT_SECRET: "ci-placeholder-not-a-secret-0123456789abcdef"
+          NEXT_PUBLIC_PARTYKIT_HOST: "127.0.0.1:8787"
