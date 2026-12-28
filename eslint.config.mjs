@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Local Wrangler state and bundles written by `npm run party:dev`.
+    ".wrangler/**",
   ]),
 ]);
 
