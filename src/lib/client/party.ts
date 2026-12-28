@@ -1,14 +1,13 @@
 "use client";
 
 import PartySocket from "partysocket";
+import { PARTY_HOST as HOST } from "@/lib/party-host";
 
 /**
- * Browser-side PartyKit connection helpers. Each (re)connect fetches a fresh
- * short-lived connect token from the Vercel API, so PartyKit can re-verify the
- * session even after the previous token expires.
+ * Browser-side connection helpers for the realtime Worker. Each (re)connect
+ * fetches a fresh short-lived token from the Vercel API, so the Worker can
+ * re-verify the session even after the previous token expires.
  */
-
-const HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
 
 async function getConnectToken(): Promise<string> {
   const res = await fetch("/api/connect-token", { method: "POST" });

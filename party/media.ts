@@ -2,10 +2,12 @@ import { verifyConversationTicket } from "./auth";
 import type { Env } from "./env";
 
 /**
- * Encrypted-media endpoints on the Worker (R2-backed). The browser uploads an
- * image that was COMPRESSED and ENCRYPTED client-side with the conversation key,
- * so R2 only ever holds ciphertext. Access is authorized by the conversation
- * ticket (same token as the WebSocket), scoped to the ticket's conversation id.
+ * Encrypted-media endpoints on the Worker (R2-backed). The browser uploads
+ * bytes (photo, voice note, file) that were encrypted client-side with the
+ * conversation key, so the objects in R2 are ciphertext. File name, type and
+ * size are not part of the object; they travel in the clear with the message.
+ * Access is authorized by the conversation ticket (same token as the
+ * WebSocket), scoped to the ticket's conversation id.
  *
  *   POST   /media           (body = ciphertext)        -> { id }
  *   GET    /media/<cid>/<id>                            -> ciphertext bytes

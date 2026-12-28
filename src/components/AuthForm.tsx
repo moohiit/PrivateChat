@@ -58,8 +58,8 @@ export default function AuthForm({ mode }: { mode: Mode }) {
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted">
           {isSignup
-            ? "Your encryption keys are generated in your browser and never leave it."
-            : "Sign in to unlock your private keys on this device."}
+            ? "Your key pair is created in this browser. The server stores the public key and a copy of the private key that is encrypted with your passphrase."
+            : "Sign in to unlock your private key on this device."}
         </p>
 
         <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-4">
@@ -130,10 +130,17 @@ export default function AuthForm({ mode }: { mode: Mode }) {
         )}
       </p>
 
-      {isSignup && (
+      {isSignup ? (
         <p className="mt-4 text-center text-xs leading-relaxed text-faint">
-          Your passphrase encrypts your private key locally. If you lose it,
-          encrypted history can&apos;t be recovered.
+          Your passphrase encrypts your private key in this browser, and it is
+          also sent to the server to sign you in. The server stores a hash, not
+          the passphrase, but it does see it, so use one you use nowhere else.
+          If you lose it, your key and saved history can&apos;t be recovered.
+        </p>
+      ) : (
+        <p className="mt-4 text-center text-xs leading-relaxed text-faint">
+          On a new device your encrypted key backup is downloaded, unlocked
+          with your passphrase and checked before it is saved.
         </p>
       )}
     </div>

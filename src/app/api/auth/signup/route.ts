@@ -40,7 +40,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "username taken" }, { status: 409 });
   }
 
-  // Store the zero-knowledge encrypted key backup (ciphertext only).
+  // Store the encrypted key backup (the passphrase-wrapped private key). The
+  // passphrase itself is only hashed above and is not stored.
   await createKeyBackup(id, wrappedKey);
 
   await createSession({ userId: id, username });

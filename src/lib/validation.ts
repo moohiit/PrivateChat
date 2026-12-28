@@ -19,7 +19,7 @@ export const publicKeySchema = z.string().min(40).max(2000);
 
 const b64 = z.string().min(1).max(4000);
 
-/** Passphrase-wrapped private key blob for zero-knowledge server backup. */
+/** Passphrase-wrapped private key blob, stored as the account's key backup. */
 export const wrappedKeySchema = z.object({
   wrapped: b64,
   salt: b64,

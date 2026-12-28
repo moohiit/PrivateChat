@@ -12,16 +12,23 @@ import type {
   ChatServerMessage,
   StoredMessage,
 } from "../src/lib/protocol";
+import { buildPreview, type StoredPreview } from "./preview";
 
 /**
  * Conversation room (bound as "Main" → /parties/main/<conversationId>). One
  * instance per conversation, named by the conversation id (this.name). Only the
  * two members may join (the signed ticket's `cid` must equal this.name). It
- * relays ciphertext + receipts + typing and reports peer room-presence.
+ * relays messages + receipts + typing and reports peer room-presence.
  *
- * Persistence: each member sets a persist preference; history is stored only
- * while both agree (effective = AND). Stored blobs are ciphertext-only.
- * Zero-knowledge: it only ever sees ciphertext, never keys or plaintext.
+ * Persistence: each member sets a persist preference; new messages are stored
+ * only while both agree (effective = AND). With saving off a message is relayed
+ * and not written anywhere by this Worker: the room stores nothing and the
+ * lobby keeps only its time, sender, kind and id for the conversation list.
+ *
+ * What this room can read: message text and media bytes are ciphertext (it has
+ * no keys). Sender, timing, message ids, media name/type/size and reactions are
+ * visible to it, and it is trusted to relay them honestly: nothing binds a
+ * ciphertext to its sender, order, edit or delete beyond AES-GCM itself.
  */
 
 type ConnState = { userId: string; username: string; peerId: string };
@@ -177,13 +184,24 @@ export class ConversationServer extends Server<Env> {
             msgKey,
           });
         }
-        // Update the conversation list (unread + preview) via the lobby.
-        await this.notifyLobbyActivity(me, {
-          hasMedia,
-          ciphertext: hasText ? msg.ciphertext : undefined,
-          iv: hasText ? msg.iv : undefined,
-          sentAt: msg.sentAt,
-        });
+        // Update the conversation list (unread + preview) via the lobby. The
+        // ciphertext goes along only while this conversation saves history;
+        // otherwise the lobby gets time, sender, kind and id, and no content.
+        await this.notifyLobbyActivity(
+          me,
+          buildPreview(
+            {
+              id: msg.id,
+              from: me.userId,
+              sentAt: msg.sentAt,
+              expiresAt,
+              ciphertext: hasText ? msg.ciphertext : undefined,
+              iv: hasText ? msg.iv : undefined,
+              media: hasMedia ? msg.media : undefined,
+            },
+            this.effectivePersist(),
+          ),
+        );
         return;
       }
       case "message:delete":
@@ -219,13 +237,18 @@ export class ConversationServer extends Server<Env> {
           editedAt,
         });
         if (this.effectivePersist()) {
-          await this.updateStoredText(
+          const updated = await this.updateStoredText(
             msg.id,
             me.userId,
             msg.ciphertext,
             msg.iv,
             editedAt,
           );
+          // If the edited message is the one previewed in the conversation
+          // list, the stored preview must carry the new text, not the old.
+          if (updated) {
+            await this.syncLobbyPreview([msg.id], buildPreview(updated, true));
+          }
         }
         return;
       }
@@ -242,11 +265,18 @@ export class ConversationServer extends Server<Env> {
           on: msg.on,
         });
         return;
-      case "persist:set":
+      case "persist:set": {
+        const wasSaving = this.effectivePersist();
         this.prefs[me.userId] = msg.on === true;
         await this.ctx.storage.put(PREFS_KEY, this.prefs);
         this.broadcastPersistState();
+        // Saving just went off: the lobby must not keep the last message's
+        // ciphertext for a conversation that is no longer saving.
+        if (wasSaving && !this.effectivePersist()) {
+          await this.dropLobbyPreviewContent();
+        }
         return;
+      }
       case "disappear:set": {
         // Either member may set the conversation's disappearing timer.
         // Any positive ttl is accepted, capped at 7 days (UI offers presets).
@@ -263,6 +293,7 @@ export class ConversationServer extends Server<Env> {
       case "history:clear":
         await this.clearHistory();
         this.broadcastAll({ type: "history:cleared" });
+        await this.syncLobbyPreview("all");
         return;
     }
   }
@@ -313,7 +344,11 @@ export class ConversationServer extends Server<Env> {
     }
 
     await Promise.all(ops);
-    if (ids.length) this.broadcastAll({ type: "messages:deleted", ids });
+    if (ids.length) {
+      this.broadcastAll({ type: "messages:deleted", ids });
+      // An expired message must not live on as the conversation-list preview.
+      await this.syncLobbyPreview(ids);
+    }
     if (nextAt !== null) await this.ctx.storage.setAlarm(nextAt);
   }
 
@@ -337,21 +372,26 @@ export class ConversationServer extends Server<Env> {
     return all.slice(-MAX_HISTORY);
   }
 
-  /** Update a stored message's text (edit). Only the original author may edit. */
+  /**
+   * Update a stored message's text (edit). Only the original author may edit.
+   * Returns the updated record, or null when nothing was changed.
+   */
   private async updateStoredText(
     id: string,
     userId: string,
     ciphertext: string,
     iv: string,
     editedAt: number,
-  ): Promise<void> {
+  ): Promise<StoredMessage | null> {
     const map = await this.ctx.storage.list<StoredMessage>({ prefix: MSG_PREFIX });
     for (const [k, m] of map) {
       if (m.id !== id) continue;
-      if (m.from !== userId) return; // not the author
-      await this.ctx.storage.put(k, { ...m, ciphertext, iv, editedAt });
-      return;
+      if (m.from !== userId) return null; // not the author
+      const updated: StoredMessage = { ...m, ciphertext, iv, editedAt };
+      await this.ctx.storage.put(k, updated);
+      return updated;
     }
+    return null;
   }
 
   /** Update a stored message's reaction (so it survives reloads). */
@@ -413,19 +453,61 @@ export class ConversationServer extends Server<Env> {
     await Promise.all(ops);
 
     this.broadcastAll({ type: "messages:deleted", ids: [...ids] });
+    // A deleted message must not live on as the conversation-list preview.
+    await this.syncLobbyPreview([...ids]);
   }
 
   /* ----------------------- lobby (conversation list) --------------------- */
 
+  /**
+   * The newest message still in storage, as a preview. Null when nothing is
+   * stored (always the case for a conversation that never saved history).
+   */
+  private async latestStoredPreview(): Promise<StoredPreview | null> {
+    const map = await this.ctx.storage.list<StoredMessage>({
+      prefix: MSG_PREFIX,
+    });
+    let latest: StoredMessage | null = null;
+    for (const m of map.values()) {
+      if (!latest || m.sentAt >= latest.sentAt) latest = m;
+    }
+    return latest ? buildPreview(latest, this.effectivePersist()) : null;
+  }
+
+  /**
+   * After messages were deleted, expired, edited or cleared: if the lobby's
+   * preview is one of them, replace it with `replacement` (default: the newest
+   * message still stored), or remove it when there is none.
+   */
+  private async syncLobbyPreview(
+    affected: string[] | "all",
+    replacement?: StoredPreview,
+  ): Promise<void> {
+    if (this.pair.length < 2) return;
+    try {
+      const next = replacement ?? (await this.latestStoredPreview());
+      const lobby = await getServerByName(this.env.Lobby, "main");
+      await lobby.reconcilePreview(this.name, this.pair, affected, next);
+    } catch {
+      /* best-effort; the lobby also drops expired previews when it reads them */
+    }
+  }
+
+  /** Saving was switched off: strip the ciphertext from the lobby's preview. */
+  private async dropLobbyPreviewContent(): Promise<void> {
+    if (this.pair.length < 2) return;
+    try {
+      const lobby = await getServerByName(this.env.Lobby, "main");
+      await lobby.dropPreviewContent(this.name, this.pair);
+    } catch {
+      /* best-effort */
+    }
+  }
+
   /** Tell the lobby about a new message (updates unread + preview). */
   private async notifyLobbyActivity(
     sender: ConnState,
-    preview: {
-      hasMedia: boolean;
-      ciphertext?: string;
-      iv?: string;
-      sentAt: number;
-    },
+    preview: StoredPreview,
   ): Promise<void> {
     const recipientId = sender.peerId;
     if (!recipientId) return;

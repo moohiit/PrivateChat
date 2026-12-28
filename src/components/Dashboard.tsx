@@ -10,7 +10,7 @@ import {
 import ChatView from "@/components/ChatView";
 import Avatar from "@/components/Avatar";
 import { useProfile } from "@/lib/client/profile";
-import type { Conversation } from "@/lib/protocol";
+import type { Conversation, PreviewKind } from "@/lib/protocol";
 
 export default function Dashboard({ selfUserId }: { selfUserId: string }) {
   return (
@@ -333,7 +333,14 @@ function OnlineCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
 }
 
 function ConversationsCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
-  const { conversations, convoCrypto, online, activity } = useLobby();
+  const {
+    conversations,
+    convoCrypto,
+    online,
+    activity,
+    selfUserId,
+    acceptKeyChange,
+  } = useLobby();
   const onlineIds = new Set(online.map((u) => u.userId));
   // Most recent activity first; conversations with no messages keep their order.
   const sorted = [...conversations].sort(
@@ -365,7 +372,9 @@ function ConversationsCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
               crypto={convoCrypto[c.conversationId]}
               online={onlineIds.has(c.peer.userId)}
               activity={activity[c.conversationId]}
+              selfUserId={selfUserId}
               onOpen={() => onOpen(c)}
+              onAcceptKey={() => acceptKeyChange(c.conversationId)}
             />
           ))}
         </ul>
@@ -379,7 +388,36 @@ const CRYPTO_LABEL: Record<string, { text: string; color: string }> = {
   ready: { text: "encrypted", color: "var(--accent)" },
   locked: { text: "key locked", color: "var(--warn)" },
   error: { text: "key error", color: "var(--danger)" },
+  "key-changed": { text: "key changed — review", color: "var(--danger)" },
 };
+
+/** Neutral labels for a last message whose content the list does not have. */
+const MEDIA_LABEL: Record<Exclude<PreviewKind, "text">, string> = {
+  image: "📷 Photo",
+  audio: "🎤 Voice message",
+  file: "📎 File",
+  media: "📎 Attachment",
+};
+
+/**
+ * The line under a contact's name. The server holds the last message's
+ * ciphertext only for conversations that save history; for those the decrypted
+ * text is shown. Otherwise the list knows just the kind and the sender.
+ */
+function previewLine(
+  preview: NonNullable<ConvActivity["preview"]>,
+  selfUserId: string,
+): string {
+  const mine = preview.from !== "" && preview.from === selfUserId;
+  if (preview.kind === "text") {
+    if (preview.text) return mine ? `You: ${preview.text}` : preview.text;
+    return mine ? "You sent a message" : "New message";
+  }
+  const label = preview.text
+    ? `${MEDIA_LABEL[preview.kind]} · ${preview.text}`
+    : MEDIA_LABEL[preview.kind];
+  return mine ? `You: ${label}` : label;
+}
 
 function ConversationRow({
   userId,
@@ -387,14 +425,18 @@ function ConversationRow({
   crypto,
   online,
   activity,
+  selfUserId,
   onOpen,
+  onAcceptKey,
 }: {
   userId: string;
   username: string;
   crypto?: { status: string; safetyNumber?: string };
   online: boolean;
   activity?: ConvActivity;
+  selfUserId: string;
   onOpen: () => void;
+  onAcceptKey: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const profile = useProfile(userId);
@@ -405,11 +447,11 @@ function ConversationRow({
 
   let preview: string;
   let previewColor = unread > 0 ? "text-foreground" : "text-faint";
-  if (activity?.previewText) preview = activity.previewText;
-  else if (activity?.hasMedia) preview = "📷 Photo";
-  else if (status !== "ready") {
+  if (status !== "ready") {
     preview = badge.text;
-    previewColor = "text-faint";
+    previewColor = status === "key-changed" ? "text-danger" : "text-faint";
+  } else if (activity?.preview) {
+    preview = previewLine(activity.preview, selfUserId);
   } else preview = "No messages yet";
 
   return (
@@ -471,13 +513,60 @@ function ConversationRow({
         </span>
       </div>
 
-      {open && crypto?.safetyNumber && (
-        <div className="mt-3 rounded-lg border border-border-soft bg-black/30 p-3">
-          <p className="mb-2 text-xs text-faint">
-            Compare this safety number with @{username} over another channel. If
-            it matches, your connection has no eavesdropper.
+      {status === "key-changed" && (
+        <div
+          role="alert"
+          className="mt-3 rounded-lg border border-danger/40 bg-danger/10 p-3"
+        >
+          <p className="text-sm font-medium text-danger">
+            The key for @{username} has changed
           </p>
-          <p className="identifier text-sm leading-relaxed tracking-wide text-accent">
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            The server is now giving a different public key for @{username}{" "}
+            than the one this device saved when you first connected.
+            PrivateChat has no key rotation, so this should not happen in
+            normal use. It can mean someone is trying to read this
+            conversation. Nothing is sent or decrypted here until you decide.
+          </p>
+          {crypto?.safetyNumber && (
+            <>
+              <p className="mt-2 text-xs text-faint">
+                Safety number with the new key. Ask @{username} over another
+                channel (a call, in person) to read theirs. Accept only if the
+                two match.
+              </p>
+              <p className="identifier mt-1 break-words text-sm leading-relaxed tracking-wide text-danger">
+                {crypto.safetyNumber}
+              </p>
+            </>
+          )}
+          <button
+            onClick={() => {
+              if (
+                confirm(
+                  `Trust the new key for @${username}? Do this only if you compared the safety number with them.`,
+                )
+              ) {
+                onAcceptKey();
+              }
+            }}
+            className="btn-ghost mt-3 rounded-md px-3 py-1.5 text-xs"
+          >
+            Accept new key
+          </button>
+        </div>
+      )}
+
+      {open && status === "ready" && crypto?.safetyNumber && (
+        <div className="mt-3 rounded-lg border border-border-soft bg-black/30 p-3">
+          <p className="mb-2 text-xs leading-relaxed text-faint">
+            Compare this number with @{username} over another channel (a call,
+            in person). It is computed on this device from your own key and the
+            key saved for @{username}. If you both see the same number, the
+            server did not swap either key. It says nothing about a
+            compromised device.
+          </p>
+          <p className="identifier break-words text-sm leading-relaxed tracking-wide text-accent">
             {crypto.safetyNumber}
           </p>
         </div>

@@ -2,9 +2,14 @@ import { bytesToBase64 } from "./encoding";
 
 /**
  * Browser-side identity key management (Web Crypto). The ECDH P-256 private key
- * is generated here, used to derive per-conversation AES-GCM keys (Phase 4), and
- * NEVER leaves the device — it is wrapped with a passphrase-derived key and kept
- * in IndexedDB. Only the public key is uploaded to the server.
+ * is generated here and used to derive per-conversation AES-GCM keys.
+ *
+ * The private key leaves the browser only in wrapped form: it is encrypted
+ * with a key derived from the passphrase (PBKDF2 -> AES-GCM), and that wrapped
+ * blob is kept in IndexedDB and also uploaded as the account's key backup,
+ * next to the public key. The unwrapped key is never sent anywhere. Note that
+ * the passphrase itself is sent to the server at sign-up and login, so the
+ * server is trusted not to keep it; SECURITY.md covers this limit.
  */
 
 const CURVE = "P-256";

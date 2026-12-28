@@ -1,8 +1,10 @@
 import { db } from "./db";
 
 /**
- * Identity registry access. This is the only table in the system; it stores
- * public identity data only (never private keys or plaintext).
+ * Account registry access: the `users` table (username, public key, passphrase
+ * hash, profile) and `key_backups` (each account's private key, encrypted with
+ * a key derived from its passphrase). No message content and no unwrapped
+ * private key is stored.
  */
 
 export type UserRow = {

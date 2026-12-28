@@ -9,9 +9,10 @@ import {
 
 /**
  * Ensures the user's private key is unlocked before rendering the app. After a
- * reload the key is restored silently from the IndexedDB cache; if only the
- * wrapped key is present, we ask for the passphrase; if the device has no key
- * at all (new device), we explain that messaging needs the original device.
+ * reload the key is restored silently from the IndexedDB cache. If only a
+ * wrapped key is available (saved on this device, or as the encrypted backup on
+ * the server for a new device), we ask for the passphrase. If there is no key
+ * on this device and no backup on the server, we say so.
  */
 export default function UnlockGate({
   userId,
@@ -29,19 +30,19 @@ export default function UnlockGate({
 
   useEffect(() => {
     let active = true;
-    ensureUnlockedKey(userId, username).then((s) => {
+    ensureUnlockedKey(userId).then((s) => {
       if (active) setStatus(s);
     });
     return () => {
       active = false;
     };
-  }, [userId, username]);
+  }, [userId]);
 
   async function onUnlock(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const res = await unlockIdentity(userId, password);
+    const res = await unlockIdentity(userId, username, password);
     setBusy(false);
     if (res.ok) {
       setPassword("");
@@ -64,15 +65,16 @@ export default function UnlockGate({
   if (status === "no-key") {
     return (
       <div className="surface mx-auto w-full max-w-sm p-6 text-center">
-        <h2 className="text-lg font-semibold">No keys on this device</h2>
+        <h2 className="text-lg font-semibold">No key found for this account</h2>
         <p className="mt-2 text-sm text-muted">
-          Your private key was generated on another device and never leaves it.
-          Sign in on the device where you created{" "}
-          <span className="identifier text-foreground">@{username}</span> to
-          read and send encrypted messages.
+          This browser has no saved key for{" "}
+          <span className="identifier text-foreground">@{username}</span>, and
+          the server has no encrypted backup to restore it from.
         </p>
         <p className="mt-3 text-xs text-faint">
-          (Encrypted multi-device key sync is on the roadmap.)
+          Sign in once on the device where you created the account. That
+          uploads the encrypted backup, and this device can then restore the
+          key with your passphrase.
         </p>
       </div>
     );
@@ -83,7 +85,9 @@ export default function UnlockGate({
     <form onSubmit={onUnlock} className="surface mx-auto w-full max-w-sm p-6">
       <h2 className="text-lg font-semibold">Unlock your keys</h2>
       <p className="mt-2 text-sm text-muted">
-        Enter your passphrase to unlock the private key stored on this device.
+        Enter your passphrase to unlock your private key. If this device has
+        no copy yet, the encrypted backup is fetched from the server, unlocked
+        here and checked before it is saved.
       </p>
       <input
         type="password"

@@ -1,3 +1,5 @@
+import { DEFAULT_PARTY_HOST } from "./party-host";
+
 /**
  * Centralized environment access. Throws early (at first use) if a required
  * server-side var is missing, so misconfiguration fails loud rather than at a
@@ -11,7 +13,7 @@ function required(name: string): string {
 }
 
 export const env = {
-  // Turso (libSQL) — identity registry only.
+  // Turso (libSQL): accounts, public keys and encrypted key backups.
   get TURSO_DATABASE_URL() {
     return required("TURSO_DATABASE_URL");
   },
@@ -19,12 +21,12 @@ export const env = {
     // Optional for local file/dev DBs; required for remote Turso.
     return process.env.TURSO_AUTH_TOKEN ?? "";
   },
-  // Shared secret used to sign/verify the short-lived PartyKit connect token.
+  // Shared secret: signs sessions and the short-lived tokens the Worker verifies.
   get JWT_SECRET() {
     return required("JWT_SECRET");
   },
-  // Public PartyKit host the browser connects to (e.g. localhost:1999 in dev).
+  // Host of the realtime Worker (no scheme). `wrangler dev` uses 127.0.0.1:8787.
   get NEXT_PUBLIC_PARTYKIT_HOST() {
-    return process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
+    return process.env.NEXT_PUBLIC_PARTYKIT_HOST || DEFAULT_PARTY_HOST;
   },
 };

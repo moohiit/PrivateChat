@@ -1,5 +1,5 @@
 /**
- * Verifies the zero-knowledge key-backup round-trip: wrap a private key on
+ * Verifies the encrypted key-backup round-trip: wrap a private key on
  * "device A", serialize it as the server would store it, then on a fresh
  * "device B" (no local state) restore from that blob and unwrap with the
  * passphrase — proving multi-device works and a wrong passphrase fails.

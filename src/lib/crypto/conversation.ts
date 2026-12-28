@@ -54,8 +54,13 @@ export async function deriveConversationKey(
 
 /**
  * Human-verifiable safety number derived from both public keys (order-
- * independent). If two users read the same number aloud, there is no MITM on
- * the key exchange. 60 digits, grouped in fives (Signal-style).
+ * independent). 60 digits, grouped in fives.
+ *
+ * It only means something if each side feeds in its OWN public key from its
+ * own device (not a copy fetched from the server) together with the key it is
+ * actually using for the peer. Then two users reading the same number aloud
+ * have shown that neither key was swapped on the way. The caller is
+ * responsible for that; see src/lib/client/lobby.tsx.
  */
 export async function computeSafetyNumber(
   publicKeyA: string,

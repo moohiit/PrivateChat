@@ -3,19 +3,18 @@
 import { encryptBytes, decryptBytes } from "@/lib/crypto/conversation";
 import { getConversationKey } from "@/lib/crypto/keystore";
 import type { MediaRef } from "@/lib/protocol";
+import { partyHttpOrigin } from "@/lib/party-host";
 
 /**
- * Encrypted image sharing. Images are compressed and AES-GCM-encrypted in the
- * browser with the conversation key, then the ciphertext is uploaded to R2 via
- * the Worker. The server/R2 only ever hold ciphertext.
+ * Encrypted media sharing (photos, voice notes, files). The bytes are
+ * AES-GCM-encrypted in the browser with the conversation key, then the
+ * ciphertext is uploaded to R2 via the Worker, so R2 holds bytes it cannot
+ * read. The accompanying MediaRef (file name, type, size, dimensions,
+ * duration) is sent with the message in the clear.
  */
 
-const HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:8787";
-
 function mediaBase(): string {
-  const isLocal =
-    HOST.startsWith("127.") || HOST.startsWith("localhost") || HOST.startsWith("0.0.0.0");
-  return `${isLocal ? "http" : "https"}://${HOST}`;
+  return partyHttpOrigin();
 }
 
 async function conversationTicket(peerUserId: string): Promise<string> {

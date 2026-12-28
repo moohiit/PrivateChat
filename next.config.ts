@@ -1,17 +1,20 @@
 import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV !== "production";
-const partykitHost = process.env.NEXT_PUBLIC_PARTYKIT_HOST || "127.0.0.1:1999";
 
-// Allow the browser to reach the PartyKit host over ws/wss/https, plus any
-// deployed *.partykit.dev room. Everything else is locked to same-origin.
+// Host of the realtime Worker (no scheme). Keep the default in step with
+// DEFAULT_PARTY_HOST in src/lib/party-host.ts: `wrangler dev` listens on 8787.
+const partyHost = process.env.NEXT_PUBLIC_PARTYKIT_HOST || "127.0.0.1:8787";
+const partyIsLocal = /^(127\.|localhost|0\.0\.0\.0)/.test(partyHost);
+
+// The browser may talk to this origin and to the Worker (WebSocket + media),
+// nothing else. A local Worker is plain http/ws; a deployed one is https/wss
+// only. The value is fixed at build time, so set the variable before building.
 const connectSrc = [
   "'self'",
-  `https://${partykitHost}`,
-  `wss://${partykitHost}`,
-  `ws://${partykitHost}`,
-  "https://*.partykit.dev",
-  "wss://*.partykit.dev",
+  ...(partyIsLocal
+    ? [`http://${partyHost}`, `ws://${partyHost}`]
+    : [`https://${partyHost}`, `wss://${partyHost}`]),
 ].join(" ");
 
 // Next injects inline hydration scripts; without a nonce setup we permit
@@ -47,7 +50,7 @@ const securityHeaders = [
     // Allow the microphone for our own origin (voice messages); keep camera +
     // geolocation disabled since the app doesn't use them.
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(self), geolocation=(), browsing-topics=()",
+    value: "camera=(), microphone=(self), geolocation=()",
   },
   ...(isDev
     ? []

@@ -12,6 +12,14 @@ import type {
   LobbyServerMessage,
   PresenceUser,
 } from "../src/lib/protocol";
+import {
+  hasContent,
+  normalizeStoredPreview,
+  previewAfterChange,
+  stripContent,
+  toPublicPreview,
+  type StoredPreview,
+} from "./preview";
 
 /**
  * Presence lobby (bound as "Lobby" → /parties/lobby/main). A single shared room
@@ -30,14 +38,6 @@ type Contact = {
   peerUsername: string;
 };
 
-/** Last-message preview stored per conversation (ciphertext only). */
-type Preview = {
-  hasMedia: boolean;
-  ciphertext?: string;
-  iv?: string;
-  sentAt: number;
-};
-
 export class LobbyServer extends Server<Env> {
   /** userId -> online connections */
   private readonly online = new Map<string, OnlineEntry>();
@@ -51,8 +51,12 @@ export class LobbyServer extends Server<Env> {
   /** userId -> { conversationId -> unread count } (durable) */
   private readonly unread = new Map<string, Record<string, number>>();
   private readonly unreadLoaded = new Set<string>();
-  /** conversationId -> last-message preview (durable) */
-  private readonly previews = new Map<string, Preview>();
+  /**
+   * conversationId -> last-message preview (durable). Holds time, sender, kind
+   * and message id; ciphertext only while the conversation saves history
+   * (see party/preview.ts). null = known to have no preview.
+   */
+  private readonly previews = new Map<string, StoredPreview | null>();
 
   private async loadContacts(userId: string): Promise<Contact[]> {
     if (!this.contactsLoaded.has(userId)) {
@@ -75,27 +79,68 @@ export class LobbyServer extends Server<Env> {
     return this.unread.get(userId)!;
   }
 
-  private async loadPreview(cid: string): Promise<Preview | undefined> {
-    if (this.previews.has(cid)) return this.previews.get(cid);
-    const p = await this.ctx.storage.get<Preview>(`preview:${cid}`);
-    if (p) this.previews.set(cid, p);
-    return p;
+  /**
+   * Read a conversation's preview. Every read goes through
+   * normalizeStoredPreview, so a record written by an older version (which
+   * kept the last message's ciphertext for every conversation) is rewritten
+   * without its ciphertext the first time it is touched, and a preview whose
+   * disappearing message has expired is removed.
+   */
+  private async loadPreview(cid: string): Promise<StoredPreview | null> {
+    const key = `preview:${cid}`;
+    const raw = this.previews.has(cid)
+      ? this.previews.get(cid)
+      : await this.ctx.storage.get<unknown>(key);
+    const { preview, changed } = normalizeStoredPreview(raw, Date.now());
+    if (changed) {
+      if (preview) await this.ctx.storage.put(key, preview);
+      else await this.ctx.storage.delete(key);
+    }
+    this.previews.set(cid, preview);
+    return preview;
+  }
+
+  private async savePreview(
+    cid: string,
+    preview: StoredPreview | null,
+  ): Promise<void> {
+    this.previews.set(cid, preview);
+    if (preview) await this.ctx.storage.put(`preview:${cid}`, preview);
+    else await this.ctx.storage.delete(`preview:${cid}`);
+  }
+
+  /** Push the current preview + each member's unread count to their lobby tabs. */
+  private async pushPreview(
+    conversationId: string,
+    memberIds: string[],
+    preview: StoredPreview | null,
+  ): Promise<void> {
+    for (const uid of memberIds) {
+      this.sendToUser(uid, {
+        type: "conversation:activity",
+        conversationId,
+        unread: (await this.loadUnread(uid))[conversationId] ?? 0,
+        preview: preview ? toPublicPreview(preview) : null,
+        lastAt: preview?.sentAt ?? 0,
+      });
+    }
   }
 
   /**
    * RPC (called from the conversation room): record a new message's activity —
    * update the conversation preview, bump the recipient's unread, and push
-   * `conversation:activity` to both members' lobby connections.
+   * `conversation:activity` to both members' lobby connections. The room
+   * decides what the preview contains: with saving off it carries no
+   * ciphertext, so nothing of the message is written here.
    */
   async recordActivity(
     senderId: string,
     recipientId: string,
     conversationId: string,
-    preview: Preview,
+    preview: StoredPreview,
     bumpRecipient: boolean,
   ): Promise<void> {
-    this.previews.set(conversationId, preview);
-    await this.ctx.storage.put(`preview:${conversationId}`, preview);
+    await this.savePreview(conversationId, preview);
 
     if (bumpRecipient) {
       const u = await this.loadUnread(recipientId);
@@ -103,20 +148,48 @@ export class LobbyServer extends Server<Env> {
       await this.ctx.storage.put(`unread:${recipientId}`, u);
     }
 
-    const pub = {
-      hasMedia: preview.hasMedia,
-      ciphertext: preview.ciphertext,
-      iv: preview.iv,
-    };
-    for (const uid of [recipientId, senderId]) {
-      this.sendToUser(uid, {
-        type: "conversation:activity",
-        conversationId,
-        unread: (await this.loadUnread(uid))[conversationId] ?? 0,
-        preview: pub,
-        lastAt: preview.sentAt,
-      });
-    }
+    await this.pushPreview(conversationId, [recipientId, senderId], preview);
+  }
+
+  /**
+   * RPC (called from the conversation room) after messages were deleted,
+   * expired, edited or the history was cleared. If the previewed message is
+   * among `affected` ("all" for a cleared history), the preview is replaced by
+   * `replacement` (the newest message still stored) or removed when there is
+   * none. A preview for an unaffected message is left alone.
+   */
+  async reconcilePreview(
+    conversationId: string,
+    memberIds: string[],
+    affected: string[] | "all",
+    replacement: StoredPreview | null,
+  ): Promise<void> {
+    const current = await this.loadPreview(conversationId);
+    const next = previewAfterChange(current, affected, replacement);
+    if (next === undefined) return;
+    await this.savePreview(conversationId, next);
+    await this.pushPreview(conversationId, memberIds, next);
+  }
+
+  /**
+   * RPC (called from the conversation room when saving is switched off): remove
+   * the ciphertext from the stored preview, keeping time, sender and kind.
+   */
+  async dropPreviewContent(
+    conversationId: string,
+    memberIds: string[],
+  ): Promise<void> {
+    const current = await this.loadPreview(conversationId);
+    if (!current || !hasContent(current)) return;
+    const next = stripContent(current);
+    await this.savePreview(conversationId, next);
+    await this.pushPreview(conversationId, memberIds, next);
+  }
+
+  /** RPC (called from the Worker entry): have these two users connected? */
+  async isContact(userId: string, peerUserId: string): Promise<boolean> {
+    const list = await this.loadContacts(userId);
+    return list.some((c) => c.peerUserId === peerUserId);
   }
 
   /** RPC (called when a user opens the conversation): zero their unread count. */
@@ -190,9 +263,7 @@ export class LobbyServer extends Server<Env> {
         conversationId: c.conversationId,
         peer: { userId: c.peerUserId, username: c.peerUsername },
         unread: unread[c.conversationId] ?? 0,
-        preview: p
-          ? { hasMedia: p.hasMedia, ciphertext: p.ciphertext, iv: p.iv }
-          : undefined,
+        preview: p ? toPublicPreview(p) : undefined,
         lastAt: p?.sentAt ?? 0,
       });
     }

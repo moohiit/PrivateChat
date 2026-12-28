@@ -4,9 +4,11 @@ import { createKeyBackup, getKeyBackup, getUserById } from "@/lib/users";
 import { wrappedKeySchema } from "@/lib/validation";
 
 /**
- * Returns the session user's zero-knowledge encrypted key backup (ciphertext
- * only) plus their public key, so a new device can restore the private key by
- * unwrapping it with the passphrase. The server cannot read the private key.
+ * Returns the session user's encrypted key backup (the passphrase-wrapped
+ * private key) plus the public key on record, so a new device can restore the
+ * private key by unwrapping it with the passphrase. The client does not take
+ * the public key on trust: it checks that it matches the unwrapped private key
+ * before saving anything (src/lib/client/auth.ts).
  */
 export async function GET() {
   const session = await getSession();

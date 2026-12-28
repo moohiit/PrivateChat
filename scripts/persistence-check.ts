@@ -1,6 +1,6 @@
 /**
  * Phase 6 verification: persistence toggle + ciphertext-only history + clear.
- * Requires `partykit dev` on the configured host.
+ * Requires `npm run party:dev` (wrangler dev).
  * Run: npx tsx scripts/persistence-check.ts
  */
 import "dotenv/config";
@@ -17,7 +17,7 @@ import {
   decryptMessage,
 } from "../src/lib/crypto/conversation";
 
-const HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
+const HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:8787";
 const SECRET = process.env.JWT_SECRET;
 if (!SECRET) throw new Error("JWT_SECRET missing");
 const jwtKey = new TextEncoder().encode(SECRET);

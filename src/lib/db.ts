@@ -2,9 +2,10 @@ import { createClient, type Client } from "@libsql/client";
 import { env } from "./env";
 
 /**
- * Turso (libSQL) client — the ONLY queryable database in the system, and it
- * holds only the identity registry (username -> public key). Persisted message
- * ciphertext lives in PartyKit Durable Object storage, never here.
+ * Turso (libSQL) client — the only SQL database in the system. It holds the
+ * account registry (username, public key, passphrase hash, profile) and the
+ * encrypted key backups. Messages are never stored here; saved message
+ * ciphertext lives in the Worker's Durable Object storage.
  *
  * Cached on globalThis so Next.js hot-reload / serverless reuse doesn't open a
  * new connection per invocation.

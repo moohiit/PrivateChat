@@ -17,31 +17,65 @@ import {
 } from "@/lib/crypto/conversation";
 import { putConversationKey, getConversationKey } from "@/lib/crypto/keystore";
 import { getUnlockedKey } from "@/lib/crypto/session-key";
-import { loadConversations, saveConversation } from "@/lib/crypto/idb";
+import {
+  loadConversations,
+  saveConversation,
+  loadIdentity,
+  loadPeerKeyPin,
+  savePeerKeyPin,
+} from "@/lib/crypto/idb";
+import {
+  acceptedChangePin,
+  decidePeerKey,
+  firstUsePin,
+  publicKeyMatchesPrivateKey,
+  type PeerKeyPin,
+} from "@/lib/crypto/trust";
 import type {
   Conversation,
   ConversationPreview,
   LobbyClientMessage,
   LobbyServerMessage,
   PresenceUser,
+  PreviewKind,
 } from "@/lib/protocol";
 
 export type ConnStatus = "connecting" | "connected" | "disconnected";
 
-export type CryptoStatus = "deriving" | "ready" | "locked" | "error";
+/**
+ * "key-changed": the server returned a different public key for this contact
+ * than the one pinned on this device. No conversation key is derived and the
+ * chat cannot be opened until the user accepts the new key.
+ */
+export type CryptoStatus =
+  | "deriving"
+  | "ready"
+  | "locked"
+  | "error"
+  | "key-changed";
 
 export type ConversationCrypto = {
   status: CryptoStatus;
+  /**
+   * Safety number from this device's own stored public key and the peer key:
+   * the pinned key when "ready", the new unaccepted key when "key-changed".
+   */
   safetyNumber?: string;
+};
+
+/** Last message of a conversation, as far as the list may show it. */
+export type ConvPreview = {
+  kind: PreviewKind;
+  from: string; // sender user id ("" when unknown)
+  text: string | null; // decrypted text, when the server holds ciphertext
+  cipher?: { ciphertext: string; iv: string };
 };
 
 /** Per-conversation unread + last-message preview for the conversation list. */
 export type ConvActivity = {
   unread: number;
   lastAt: number;
-  hasMedia: boolean;
-  previewText: string | null; // decrypted text, or null
-  previewCipher?: { ciphertext: string; iv: string };
+  preview: ConvPreview | null;
 };
 
 type LobbyState = {
@@ -64,6 +98,8 @@ type LobbyContextValue = LobbyState & {
   ) => Promise<{ ok: boolean; error?: string }>;
   accept: (fromUserId: string) => void;
   reject: (fromUserId: string) => void;
+  /** Accept the changed public key of a "key-changed" conversation. */
+  acceptKeyChange: (conversationId: string) => Promise<void>;
   setVisibility: (on: boolean) => void;
   clearError: () => void;
 };
@@ -81,24 +117,44 @@ const INITIAL: LobbyState = {
   error: null,
 };
 
+/**
+ * Fold a server update into the list state. `preview` omitted = unchanged;
+ * null = the previewed message is gone (deleted, expired, cleared).
+ */
 function previewToActivity(
   prev: ConvActivity | undefined,
   unread: number,
   lastAt: number,
-  preview: ConversationPreview | undefined,
+  preview: ConversationPreview | null | undefined,
 ): ConvActivity {
+  if (preview === undefined) {
+    return {
+      unread,
+      lastAt: lastAt || prev?.lastAt || 0,
+      preview: prev?.preview ?? null,
+    };
+  }
+  if (preview === null) return { unread, lastAt, preview: null };
+
   const cipher =
-    preview?.ciphertext && preview?.iv
+    preview.ciphertext && preview.iv
       ? { ciphertext: preview.ciphertext, iv: preview.iv }
-      : prev?.previewCipher;
-  // If a new ciphertext arrived, clear stale text so it's re-decrypted.
-  const sameCipher = cipher?.ciphertext === prev?.previewCipher?.ciphertext;
+      : undefined;
+  // Keep already-decrypted text only if it is for this exact ciphertext.
+  const prevCipher = prev?.preview?.cipher;
+  const sameCipher =
+    !!cipher &&
+    cipher.ciphertext === prevCipher?.ciphertext &&
+    cipher.iv === prevCipher?.iv;
   return {
     unread,
     lastAt: lastAt || prev?.lastAt || 0,
-    hasMedia: preview?.hasMedia ?? prev?.hasMedia ?? false,
-    previewText: sameCipher ? (prev?.previewText ?? null) : null,
-    previewCipher: cipher,
+    preview: {
+      kind: preview.kind,
+      from: preview.from,
+      cipher,
+      text: sameCipher ? (prev?.preview?.text ?? null) : null,
+    },
   };
 }
 
@@ -124,11 +180,13 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
         .map((c) => ({ conversationId: c.conversationId, peer: c.peer }));
       const activity = { ...state.activity };
       for (const c of msg.conversations) {
+        // The snapshot is the server's full state: no preview there means
+        // none here either (it may have been cleared while we were offline).
         activity[c.conversationId] = previewToActivity(
           activity[c.conversationId],
           c.unread,
           c.lastAt,
-          c.preview,
+          c.preview ?? null,
         );
       }
       return {
@@ -206,6 +264,10 @@ export function LobbyProvider({
   const socketRef = useRef<ReturnType<typeof createLobbySocket> | null>(null);
   const derivedRef = useRef<Set<string>>(new Set());
   const selfPubRef = useRef<string | null>(null);
+  /** conversationId -> a served key that differs from the pin, awaiting the user. */
+  const pendingKeysRef = useRef<
+    Map<string, { served: string; pin: PeerKeyPin }>
+  >(new Map());
 
   const activityRef = useRef<Record<string, ConvActivity>>({});
   useEffect(() => {
@@ -219,9 +281,10 @@ export function LobbyProvider({
   );
 
   // Decrypt a conversation's last-message preview (once its key is available).
+  // Only conversations that save history have ciphertext to decrypt.
   const decryptPreview = useCallback(
     async (cid: string, cipher?: { ciphertext: string; iv: string }) => {
-      const c = cipher ?? activityRef.current[cid]?.previewCipher;
+      const c = cipher ?? activityRef.current[cid]?.preview?.cipher;
       if (!c) return;
       const key = getConversationKey(cid);
       if (!key) return; // retried after the key derives
@@ -229,10 +292,17 @@ export function LobbyProvider({
         const text = await decryptMessage(key, c);
         setState((s) => {
           const a = s.activity[cid];
-          if (!a) return s;
+          // The preview may have changed while decrypting; only fill in the
+          // text if it still belongs to this ciphertext.
+          if (!a?.preview || a.preview.cipher?.ciphertext !== c.ciphertext) {
+            return s;
+          }
           return {
             ...s,
-            activity: { ...s.activity, [cid]: { ...a, previewText: text } },
+            activity: {
+              ...s.activity,
+              [cid]: { ...a, preview: { ...a.preview, text } },
+            },
           };
         });
       } catch {
@@ -240,6 +310,135 @@ export function LobbyProvider({
       }
     },
     [],
+  );
+
+  /**
+   * This account's own public key, for the safety number. It is read from the
+   * identity saved in IndexedDB on this device, never fetched from the server:
+   * a server that swaps keys could otherwise hand each side a pair of keys
+   * that makes the two numbers agree. Before it is used, it is checked against
+   * the unlocked private key.
+   */
+  const ensureSelfPub = useCallback(async (): Promise<string | null> => {
+    if (selfPubRef.current) return selfPubRef.current;
+    const privateKey = getUnlockedKey();
+    const identity = await loadIdentity(selfUserId);
+    if (!privateKey || !identity) return null;
+    if (
+      !(await publicKeyMatchesPrivateKey(privateKey, identity.publicKeyBase64))
+    ) {
+      setState((s) => ({
+        ...s,
+        error:
+          "The public key saved on this device does not belong to your private key, so safety numbers are not shown. Clear this site's data and sign in again to restore your key.",
+      }));
+      return null;
+    }
+    selfPubRef.current = identity.publicKeyBase64;
+    return identity.publicKeyBase64;
+  }, [selfUserId]);
+
+  // ECDH -> HKDF with a peer key that this device has decided to trust.
+  const deriveWith = useCallback(
+    async (
+      conversationId: string,
+      myPrivateKey: CryptoKey,
+      peerPublicKeyBase64: string,
+    ) => {
+      const peerPublicKey = await importPeerPublicKey(peerPublicKeyBase64);
+      const key = await deriveConversationKey(
+        myPrivateKey,
+        peerPublicKey,
+        conversationId,
+      );
+      putConversationKey(conversationId, key);
+      // Decrypt any preview that arrived before the key was ready.
+      void decryptPreview(conversationId);
+
+      const selfPub = await ensureSelfPub();
+      const safetyNumber = selfPub
+        ? await computeSafetyNumber(selfPub, peerPublicKeyBase64)
+        : undefined;
+      setCrypto(conversationId, { status: "ready", safetyNumber });
+    },
+    [decryptPreview, ensureSelfPub, setCrypto],
+  );
+
+  /**
+   * Fetch the peer's public key and apply trust on first use: the first key
+   * seen for a peer is pinned in IndexedDB; the same key later is fine; a
+   * different key is NOT used. The conversation is marked "key-changed" and
+   * stays without a key until the user accepts (acceptKeyChange).
+   */
+  const derive = useCallback(
+    async (convo: Conversation) => {
+      const cid = convo.conversationId;
+      setCrypto(cid, { status: "deriving" });
+      try {
+        const myPrivateKey = getUnlockedKey();
+        if (!myPrivateKey) {
+          setCrypto(cid, { status: "locked" });
+          return;
+        }
+        const res = await fetch(`/api/users/key?userId=${convo.peer.userId}`);
+        if (!res.ok) throw new Error("key fetch failed");
+        const { publicKey: served } = (await res.json()) as {
+          publicKey: string;
+        };
+        // Reject junk before it can be pinned.
+        await importPeerPublicKey(served);
+
+        const pin = await loadPeerKeyPin(selfUserId, convo.peer.userId);
+        const decision = decidePeerKey(pin?.publicKeyBase64, served);
+
+        if (decision === "changed" && pin) {
+          pendingKeysRef.current.set(cid, { served, pin });
+          const selfPub = await ensureSelfPub();
+          setCrypto(cid, {
+            status: "key-changed",
+            safetyNumber: selfPub
+              ? await computeSafetyNumber(selfPub, served)
+              : undefined,
+          });
+          return;
+        }
+        if (decision === "first-use") {
+          await savePeerKeyPin(
+            selfUserId,
+            firstUsePin(convo.peer.userId, served, Date.now()),
+          );
+        }
+        await deriveWith(cid, myPrivateKey, served);
+      } catch {
+        setCrypto(cid, { status: "error" });
+      }
+    },
+    [selfUserId, setCrypto, ensureSelfPub, deriveWith],
+  );
+
+  /** The user accepts a changed key: re-pin it, then derive with it. */
+  const acceptKeyChange = useCallback(
+    async (conversationId: string) => {
+      const pending = pendingKeysRef.current.get(conversationId);
+      if (!pending) return;
+      const myPrivateKey = getUnlockedKey();
+      if (!myPrivateKey) {
+        setCrypto(conversationId, { status: "locked" });
+        return;
+      }
+      setCrypto(conversationId, { status: "deriving" });
+      try {
+        await savePeerKeyPin(
+          selfUserId,
+          acceptedChangePin(pending.pin, pending.served, Date.now()),
+        );
+        pendingKeysRef.current.delete(conversationId);
+        await deriveWith(conversationId, myPrivateKey, pending.served);
+      } catch {
+        setCrypto(conversationId, { status: "error" });
+      }
+    },
+    [selfUserId, setCrypto, deriveWith],
   );
 
   // Restore the saved conversation list on load (reload-resilient), then keep
@@ -280,54 +479,13 @@ export function LobbyProvider({
   // Derive a per-conversation AES key (ECDH -> HKDF) the moment a conversation
   // is established, and compute its safety number for out-of-band verification.
   useEffect(() => {
-    async function ensureSelfPub(): Promise<string | null> {
-      if (selfPubRef.current) return selfPubRef.current;
-      const res = await fetch(`/api/users/key?userId=${selfUserId}`);
-      if (!res.ok) return null;
-      const { publicKey } = (await res.json()) as { publicKey: string };
-      selfPubRef.current = publicKey;
-      return publicKey;
-    }
-
-    async function derive(convo: Conversation) {
-      setCrypto(convo.conversationId, { status: "deriving" });
-      try {
-        const myPrivateKey = getUnlockedKey();
-        if (!myPrivateKey) {
-          setCrypto(convo.conversationId, { status: "locked" });
-          return;
-        }
-        const res = await fetch(`/api/users/key?userId=${convo.peer.userId}`);
-        if (!res.ok) throw new Error("key fetch failed");
-        const { publicKey } = (await res.json()) as { publicKey: string };
-
-        const peerPublicKey = await importPeerPublicKey(publicKey);
-        const key = await deriveConversationKey(
-          myPrivateKey,
-          peerPublicKey,
-          convo.conversationId,
-        );
-        putConversationKey(convo.conversationId, key);
-        // Decrypt any preview that arrived before the key was ready.
-        void decryptPreview(convo.conversationId);
-
-        const selfPub = await ensureSelfPub();
-        const safetyNumber = selfPub
-          ? await computeSafetyNumber(selfPub, publicKey)
-          : undefined;
-        setCrypto(convo.conversationId, { status: "ready", safetyNumber });
-      } catch {
-        setCrypto(convo.conversationId, { status: "error" });
-      }
-    }
-
     for (const convo of state.conversations) {
       if (!derivedRef.current.has(convo.conversationId)) {
         derivedRef.current.add(convo.conversationId);
         void derive(convo);
       }
     }
-  }, [state.conversations, selfUserId, setCrypto]);
+  }, [state.conversations, derive]);
 
   useEffect(() => {
     const socket = createLobbySocket();
@@ -380,7 +538,7 @@ export function LobbyProvider({
       socket.close();
       socketRef.current = null;
     };
-  }, []);
+  }, [decryptPreview]);
 
   const send = useCallback((msg: LobbyClientMessage) => {
     socketRef.current?.send(JSON.stringify(msg));
@@ -444,6 +602,7 @@ export function LobbyProvider({
         requestByUsername,
         accept,
         reject,
+        acceptKeyChange,
         setVisibility,
         clearError,
       }}

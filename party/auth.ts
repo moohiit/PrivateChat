@@ -1,10 +1,11 @@
 import { jwtVerify } from "jose";
+import { CONTACT_CHECK_AUDIENCE } from "../src/lib/protocol";
 
 /**
  * Claims carried by the short-lived "connect token" that the Next.js (Vercel)
- * API mints after login and the browser passes to PartyKit on connect.
- * PartyKit verifies it here with the shared JWT secret — the relay never sees
- * a password, private key, or plaintext, only this identity assertion.
+ * API mints after login and the browser passes to the Worker on connect. The
+ * Worker verifies it here with the shared JWT secret. The Worker is never sent
+ * a passphrase or a private key, only this identity assertion.
  */
 export type ConnectClaims = {
   userId: string;
@@ -29,8 +30,9 @@ export async function verifyConnectToken(
 
 /**
  * Claims in the conversation "ticket" minted by /api/conversation-token. Proves
- * the holder is a member of a specific conversation (membership verified by the
- * Vercel route recomputing the conversation id from the session user + peer).
+ * the holder is a member of a specific conversation: the Vercel route recomputes
+ * the conversation id from the session user + peer and only mints a ticket when
+ * the lobby confirms the two have an accepted connection (see below).
  */
 export type ConversationClaims = {
   userId: string;
@@ -63,4 +65,29 @@ export async function verifyConversationTicket(
     conversationId: payload.cid,
     peerId: payload.peer,
   };
+}
+
+/**
+ * Server-to-server question from the Next.js API: "have these two users
+ * accepted a chat request?". The token is signed with the shared secret and
+ * carries its own audience, so a connect token or a conversation ticket (which
+ * browsers hold) cannot be replayed against this endpoint, and this token is
+ * useless as either of those.
+ */
+export async function verifyContactCheckToken(
+  token: string,
+  secret: string,
+): Promise<{ userId: string; peerId: string }> {
+  if (!token) throw new Error("missing token");
+  if (!secret) throw new Error("missing JWT secret");
+
+  const key = new TextEncoder().encode(secret);
+  const { payload } = await jwtVerify(token, key, {
+    audience: CONTACT_CHECK_AUDIENCE,
+  });
+
+  if (!payload.sub || typeof payload.peer !== "string" || !payload.peer) {
+    throw new Error("invalid contact-check claims");
+  }
+  return { userId: payload.sub, peerId: payload.peer };
 }

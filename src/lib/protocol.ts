@@ -1,7 +1,9 @@
 /**
- * Wire protocol shared between the browser and the PartyKit servers.
+ * Wire protocol shared between the browser and the realtime Worker.
  * Imported by both `src/**` (client) and `party/**` (server, via relative path).
- * All payloads are JSON; messages carry only public identity + (later) ciphertext.
+ * All payloads are JSON. Message text and media bytes travel as ciphertext;
+ * everything else in these types (ids, times, media name/type/size, reactions)
+ * is readable by the Worker.
  */
 
 export type PresenceUser = {
@@ -9,18 +11,31 @@ export type PresenceUser = {
   username: string;
 };
 
+/**
+ * JWT audience for the server-to-server "are these two users connected?"
+ * question the Next.js API asks the Worker before minting a room ticket.
+ */
+export const CONTACT_CHECK_AUDIENCE = "privatechat:contact-check";
+
 /** An established conversation between the local user and a peer. */
 export type Conversation = {
   conversationId: string;
   peer: PresenceUser;
 };
 
+/** What the last message was, without its content. */
+export type PreviewKind = "text" | "image" | "audio" | "file" | "media";
+
 /**
- * Last-message preview for the conversation list. Text is ciphertext the client
- * decrypts with the conversation key; media-only messages just set hasMedia.
+ * Last-message preview for the conversation list. `kind` and `from` let the
+ * client show a neutral line ("New message", "Photo"). `ciphertext`/`iv` are
+ * present only while the conversation is saving history; the client decrypts
+ * them with the conversation key. With saving off the lobby holds no message
+ * content, so these fields are absent.
  */
 export type ConversationPreview = {
-  hasMedia: boolean;
+  kind: PreviewKind;
+  from: string; // sender user id ("" for records that predate this field)
   ciphertext?: string;
   iv?: string;
 };
@@ -52,7 +67,9 @@ export type LobbyServerMessage =
       type: "conversation:activity";
       conversationId: string;
       unread: number;
-      preview?: ConversationPreview;
+      // omitted = unchanged; null = the previewed message is gone (deleted,
+      // expired or history cleared) and nothing replaces it.
+      preview?: ConversationPreview | null;
       lastAt: number;
     }
   | { type: "request:incoming"; from: PresenceUser }
@@ -67,8 +84,9 @@ export type LobbyServerMessage =
 export type ReceiptState = "delivered" | "read";
 
 /**
- * Reference to an ENCRYPTED image stored in R2. The bytes are compressed +
- * AES-GCM-encrypted client-side; only this metadata travels through the server.
+ * Reference to an encrypted blob (photo, voice note or file) stored in R2. The
+ * bytes are AES-GCM-encrypted client-side. The fields below are NOT encrypted:
+ * the Worker can read the type, size, dimensions, duration and file name.
  */
 export type MediaRef = {
   id: string; // R2 object id (within the conversation)
@@ -82,7 +100,10 @@ export type MediaRef = {
   name?: string; // files: original filename
 };
 
-/** A persisted message (ciphertext only) stored in DO storage. */
+/**
+ * A persisted message stored in DO storage. The text is ciphertext; sender,
+ * times, the media reference and reactions are stored in the clear.
+ */
 export type StoredMessage = {
   id: string;
   from: string;
@@ -99,7 +120,7 @@ export type StoredMessage = {
 /** An item to delete: message id + its media id (so the blob can be removed). */
 export type DeleteItem = { id: string; mediaId?: string };
 
-/** Conversation room: messages the browser sends. Bodies are ciphertext only. */
+/** Conversation room: messages the browser sends. Message text is ciphertext. */
 export type ChatClientMessage =
   | {
       type: "message:send";

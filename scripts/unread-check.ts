@@ -1,6 +1,12 @@
 /**
- * Verifies unread counts + last-message preview via the lobby<-room DO RPC.
- * Requires `wrangler dev`. Run: npx tsx scripts/unread-check.ts
+ * Verifies unread counts + the last-message preview via the lobby<-room DO RPC,
+ * including what the lobby is allowed to keep:
+ *  - saving off: the preview has time, sender and kind, and no ciphertext,
+ *    both in the live push and in what a later connection is sent;
+ *  - saving on: the ciphertext is kept, and it is replaced or removed when the
+ *    message is edited, deleted, cleared or expires;
+ *  - switching saving off strips the ciphertext.
+ * Requires `npm run party:dev` (wrangler dev). Run: npx tsx scripts/unread-check.ts
  */
 import "dotenv/config";
 import { SignJWT } from "jose";
@@ -60,6 +66,27 @@ const lastActivity = (msgs: Msg[], cid: string) =>
     (m) => m.type === "conversation:activity" && m.conversationId === cid,
   );
 
+type Preview = { kind?: string; from?: string; ciphertext?: string; iv?: string };
+/** The preview of the newest activity push (undefined = none sent, null = cleared). */
+const lastPreview = (msgs: Msg[], cid: string) =>
+  lastActivity(msgs, cid)?.preview as Preview | null | undefined;
+
+/** What a brand-new lobby connection is told about the conversation. */
+async function storedPreview(
+  userId: string,
+  username: string,
+  cid: string,
+): Promise<Preview | undefined> {
+  const sink: Msg[] = [];
+  const ws = await lobby(await connectToken(userId, username), sink);
+  await wait(400);
+  ws.close();
+  const snap = sink.find((m) => m.type === "conversations:snapshot") as
+    | { conversations: { conversationId: string; preview?: Preview }[] }
+    | undefined;
+  return snap?.conversations.find((c) => c.conversationId === cid)?.preview;
+}
+
 async function main() {
   let pass = 0;
   let fail = 0;
@@ -101,9 +128,19 @@ async function main() {
   const act1 = lastActivity(bMsgs, cid);
   check("bob's lobby gets conversation:activity", !!act1);
   check("bob unread incremented to 1", act1?.unread === 1);
+  const p1 = act1?.preview as Preview | undefined;
   check(
-    "preview carries ciphertext (E2E)",
-    (act1?.preview as { ciphertext?: string })?.ciphertext === "ENC1",
+    "saving off: live preview says who and what kind",
+    p1?.kind === "text" && p1?.from === A,
+  );
+  check(
+    "saving off: live preview carries no ciphertext",
+    !!p1 && !("ciphertext" in p1) && !("iv" in p1) && !JSON.stringify(act1).includes("ENC1"),
+  );
+  const stored1 = await storedPreview(B, "bob", cid);
+  check(
+    "saving off: nothing of the message is stored for the list",
+    !!stored1 && stored1.kind === "text" && !JSON.stringify(stored1).includes("ENC1"),
   );
   check(
     "alice's own unread stays 0 (she sent it)",
@@ -129,6 +166,93 @@ async function main() {
     .slice(before)
     .some((m) => m.type === "conversation:activity" && (m.unread as number) > 0);
   check("no unread bump while bob is viewing the chat", !bumpedWhileViewing);
+
+  /* ---------------- what happens to the preview afterwards ---------------- */
+
+  // Saving off: deleting the previewed message clears the preview.
+  send(aRoom, { type: "message:delete", items: [{ id: "m2" }] });
+  await wait(500);
+  check(
+    "saving off: deleting the last message clears the preview for both",
+    lastPreview(aMsgs, cid) === null && lastPreview(bMsgs, cid) === null,
+  );
+  check(
+    "saving off: the cleared preview is gone from storage too",
+    (await storedPreview(B, "bob", cid)) === undefined,
+  );
+
+  // Both switch saving on: now the ciphertext is kept for the list.
+  send(aRoom, { type: "persist:set", on: true });
+  send(bRoom, { type: "persist:set", on: true });
+  await wait(400);
+  const t = Date.now();
+  send(aRoom, { type: "message:send", id: "p1", ciphertext: "ENC-P1", iv: "IV-P1", sentAt: t });
+  await wait(300);
+  send(aRoom, { type: "message:send", id: "p2", ciphertext: "ENC-P2", iv: "IV-P2", sentAt: t + 1 });
+  await wait(500);
+  check(
+    "saving on: preview carries the ciphertext",
+    lastPreview(bMsgs, cid)?.ciphertext === "ENC-P2",
+  );
+  check(
+    "saving on: the stored preview carries the ciphertext",
+    (await storedPreview(B, "bob", cid))?.ciphertext === "ENC-P2",
+  );
+
+  // Edit the previewed message: the preview must show the new text, not the old.
+  send(aRoom, { type: "message:edit", id: "p2", ciphertext: "ENC-P2-EDITED", iv: "IV-P2E" });
+  await wait(500);
+  check(
+    "saving on: editing the last message updates the preview",
+    lastPreview(bMsgs, cid)?.ciphertext === "ENC-P2-EDITED" &&
+      (await storedPreview(B, "bob", cid))?.ciphertext === "ENC-P2-EDITED",
+  );
+
+  // Delete it: the preview falls back to the previous stored message.
+  send(aRoom, { type: "message:delete", items: [{ id: "p2" }] });
+  await wait(500);
+  check(
+    "saving on: deleting the last message falls back to the one before",
+    lastPreview(bMsgs, cid)?.ciphertext === "ENC-P1" &&
+      (await storedPreview(B, "bob", cid))?.ciphertext === "ENC-P1",
+  );
+
+  // One member switches saving off: the lobby must drop the ciphertext.
+  send(aRoom, { type: "persist:set", on: false });
+  await wait(500);
+  const afterOff = await storedPreview(B, "bob", cid);
+  check(
+    "switching saving off strips the ciphertext from the preview",
+    lastPreview(bMsgs, cid)?.kind === "text" &&
+      lastPreview(bMsgs, cid)?.ciphertext === undefined &&
+      !!afterOff &&
+      !JSON.stringify(afterOff).includes("ENC-P1"),
+  );
+
+  // Clear history: no preview left.
+  send(aRoom, { type: "history:clear" });
+  await wait(500);
+  check(
+    "clearing the chat clears the preview",
+    lastPreview(bMsgs, cid) === null && (await storedPreview(B, "bob", cid)) === undefined,
+  );
+
+  // Disappearing message: gone from the list when it expires.
+  send(aRoom, { type: "disappear:set", ttl: 1500 });
+  await wait(300);
+  send(aRoom, { type: "message:send", id: "d1", ciphertext: "ENC-D1", iv: "IV-D1", sentAt: Date.now() });
+  await wait(400);
+  check(
+    "disappearing message appears in the list while it lives",
+    lastPreview(bMsgs, cid)?.kind === "text",
+  );
+  await wait(2500);
+  check(
+    "expired message clears the preview",
+    lastPreview(bMsgs, cid) === null && (await storedPreview(B, "bob", cid)) === undefined,
+  );
+  send(aRoom, { type: "disappear:set", ttl: 0 });
+  await wait(200);
 
   aRoom.close();
   bRoom.close();

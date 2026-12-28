@@ -1,12 +1,12 @@
 /**
  * Phase 3+7 verification: chat-request handshake + server-authoritative
- * conversation snapshot. Requires `partykit dev` on the configured host.
+ * conversation snapshot. Requires `npm run party:dev` (wrangler dev).
  * Run: npx tsx scripts/handshake-check.ts
  */
 import "dotenv/config";
 import { SignJWT } from "jose";
 
-const HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
+const HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:8787";
 const SECRET = process.env.JWT_SECRET;
 if (!SECRET) throw new Error("JWT_SECRET missing");
 const key = new TextEncoder().encode(SECRET);

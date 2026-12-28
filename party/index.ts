@@ -1,5 +1,9 @@
-import { routePartykitRequest } from "partyserver";
-import { verifyConnectToken, verifyConversationTicket } from "./auth";
+import { getServerByName, routePartykitRequest } from "partyserver";
+import {
+  verifyConnectToken,
+  verifyContactCheckToken,
+  verifyConversationTicket,
+} from "./auth";
 import { handleMedia } from "./media";
 import type { Env } from "./env";
 
@@ -8,8 +12,49 @@ import type { Env } from "./env";
 export { LobbyServer } from "./lobby";
 export { ConversationServer } from "./server";
 
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+/**
+ * GET /health: liveness for an uptime monitor. Unauthenticated on purpose and
+ * touches nothing: no Durable Object, no R2, no secret.
+ */
+function health(): Response {
+  return json({ ok: true, service: "privatechat-party", time: Date.now() });
+}
+
+/**
+ * GET /internal/contact: asked by the Next.js API before it mints a room
+ * ticket. Answers whether the two users in the signed token have an accepted
+ * connection, which only the lobby knows.
+ */
+async function contactCheck(request: Request, env: Env): Promise<Response> {
+  const header = request.headers.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  let claims;
+  try {
+    claims = await verifyContactCheckToken(token, env.JWT_SECRET);
+  } catch {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const lobby = await getServerByName(env.Lobby, "main");
+  const contact = await lobby.isContact(claims.userId, claims.peerId);
+  return json({ contact });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const { pathname } = new URL(request.url);
+
+    if (pathname === "/health" && request.method === "GET") return health();
+    if (pathname === "/internal/contact" && request.method === "GET") {
+      return contactCheck(request, env);
+    }
+
     // Encrypted media (R2) endpoints — handled before realtime routing.
     const media = await handleMedia(request, env);
     if (media) return media;
