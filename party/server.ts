@@ -7,10 +7,12 @@ import {
 } from "partyserver";
 import { verifyConversationTicket } from "./auth";
 import type { Env } from "./env";
-import type {
-  ChatClientMessage,
-  ChatServerMessage,
-  StoredMessage,
+import {
+  DISAPPEAR_MAX_MS,
+  DISAPPEAR_MIN_MS,
+  type ChatClientMessage,
+  type ChatServerMessage,
+  type StoredMessage,
 } from "../src/lib/protocol";
 import { buildPreview, type StoredPreview } from "./preview";
 
@@ -41,10 +43,23 @@ const MEMBERS_KEY = "meta:members";
 const DISAPPEAR_KEY = "meta:disappear";
 const MSG_PREFIX = "msg:";
 const EXP_PREFIX = "exp:"; // exp:<paddedExpiresAt>:<id> -> ExpRecord
+const SEEN_PREFIX = "seen:"; // seen:<id> -> UnseenRecord (timer not started yet)
 const MAX_HISTORY = 500;
+/**
+ * A disappearing message's timer starts when the recipient sees it. One that
+ * is never seen is removed this long after it was sent, so unread messages
+ * cannot pile up for ever.
+ */
+const UNSEEN_LIMIT_MS = DISAPPEAR_MAX_MS;
 
 /** A scheduled message expiry (disappearing messages). */
 type ExpRecord = { id: string; mediaId?: string; msgKey?: string };
+
+/**
+ * A disappearing message whose recipient has not seen it yet. `fallbackKey` is
+ * the exp: record that removes it if it is never seen.
+ */
+type UnseenRecord = ExpRecord & { from: string; ttl: number; fallbackKey: string };
 
 export class ConversationServer extends Server<Env> {
   /** userId -> connection ids (one user may have multiple tabs/devices) */
@@ -147,8 +162,9 @@ export class ConversationServer extends Server<Env> {
         if (hasText && (msg.ciphertext!.length > MAX_CIPHERTEXT || typeof msg.iv !== "string")) {
           return;
         }
-        const expiresAt =
-          this.disappearTtl > 0 ? Date.now() + this.disappearTtl : undefined;
+        // Disappearing: the message carries its timer, but the clock starts
+        // only when the recipient has seen it (see the "receipt" case).
+        const ttl = this.disappearTtl > 0 ? this.disappearTtl : undefined;
 
         this.broadcastExcept(connection.id, {
           type: "message:relay",
@@ -158,7 +174,7 @@ export class ConversationServer extends Server<Env> {
           iv: msg.iv,
           media: msg.media,
           sentAt: msg.sentAt,
-          expiresAt,
+          ttl,
           replyTo: msg.replyTo,
         });
 
@@ -171,17 +187,19 @@ export class ConversationServer extends Server<Env> {
             iv: msg.iv,
             media: msg.media,
             sentAt: msg.sentAt,
-            expiresAt,
+            ttl,
             replyTo: msg.replyTo,
           };
           msgKey = this.msgKey(stored);
           await this.ctx.storage.put(msgKey, stored);
         }
-        if (expiresAt) {
-          await this.scheduleExpiry(expiresAt, {
+        if (ttl) {
+          await this.awaitSeen({
             id: msg.id,
             mediaId: msg.media?.id,
             msgKey,
+            from: me.userId,
+            ttl,
           });
         }
         // Update the conversation list (unread + preview) via the lobby. The
@@ -194,7 +212,6 @@ export class ConversationServer extends Server<Env> {
               id: msg.id,
               from: me.userId,
               sentAt: msg.sentAt,
-              expiresAt,
               ciphertext: hasText ? msg.ciphertext : undefined,
               iv: hasText ? msg.iv : undefined,
               media: hasMedia ? msg.media : undefined,
@@ -253,11 +270,15 @@ export class ConversationServer extends Server<Env> {
         return;
       }
       case "receipt":
+        if (typeof msg.id !== "string") return;
+        if (msg.state !== "delivered" && msg.state !== "read") return;
         this.broadcastExcept(connection.id, {
           type: "receipt",
           id: msg.id,
           state: msg.state,
         });
+        // The recipient has seen it: a disappearing message's timer starts.
+        if (msg.state === "read") await this.startTimer(msg.id, me.userId);
         return;
       case "typing":
         this.broadcastExcept(connection.id, {
@@ -278,12 +299,14 @@ export class ConversationServer extends Server<Env> {
         return;
       }
       case "disappear:set": {
-        // Either member may set the conversation's disappearing timer.
-        // Any positive ttl is accepted, capped at 7 days (UI offers presets).
-        const MAX_TTL = 604_800_000;
+        // Either member may set the conversation's disappearing timer: off
+        // (0), a preset, or a custom value, kept within 5 seconds..30 days.
         const ttl =
-          typeof msg.ttl === "number" && msg.ttl > 0
-            ? Math.min(Math.floor(msg.ttl), MAX_TTL)
+          typeof msg.ttl === "number" && Number.isFinite(msg.ttl) && msg.ttl > 0
+            ? Math.min(
+                Math.max(Math.floor(msg.ttl), DISAPPEAR_MIN_MS),
+                DISAPPEAR_MAX_MS,
+              )
             : 0;
         this.disappearTtl = ttl;
         await this.ctx.storage.put(DISAPPEAR_KEY, ttl);
@@ -320,6 +343,48 @@ export class ConversationServer extends Server<Env> {
     }
   }
 
+  /**
+   * A disappearing message was sent: remember its timer until the recipient
+   * sees it. A fallback expiry removes it if that never happens.
+   */
+  private async awaitSeen(rec: Omit<UnseenRecord, "fallbackKey">): Promise<void> {
+    const fallbackAt = Date.now() + UNSEEN_LIMIT_MS;
+    const fallbackKey = this.expKey(fallbackAt, rec.id);
+    await this.scheduleExpiry(fallbackAt, {
+      id: rec.id,
+      mediaId: rec.mediaId,
+      msgKey: rec.msgKey,
+    });
+    await this.ctx.storage.put(`${SEEN_PREFIX}${rec.id}`, {
+      ...rec,
+      fallbackKey,
+    } satisfies UnseenRecord);
+  }
+
+  /**
+   * `readerId` saw message `id`. If it is a disappearing message from the
+   * other member whose timer has not started, start it now: schedule the
+   * deletion, stamp the stored copy, and tell both screens when it goes.
+   */
+  private async startTimer(id: string, readerId: string): Promise<void> {
+    const key = `${SEEN_PREFIX}${id}`;
+    const rec = await this.ctx.storage.get<UnseenRecord>(key);
+    if (!rec || rec.from === readerId) return;
+
+    const expiresAt = Date.now() + rec.ttl;
+    await this.ctx.storage.delete([key, rec.fallbackKey]);
+    await this.scheduleExpiry(expiresAt, {
+      id: rec.id,
+      mediaId: rec.mediaId,
+      msgKey: rec.msgKey,
+    });
+    if (rec.msgKey) {
+      const stored = await this.ctx.storage.get<StoredMessage>(rec.msgKey);
+      if (stored) await this.ctx.storage.put(rec.msgKey, { ...stored, expiresAt });
+    }
+    this.broadcastAll({ type: "message:expiry", id: rec.id, expiresAt });
+  }
+
   /** DO alarm: delete messages whose timer elapsed (history + R2), notify, reschedule. */
   async onAlarm(): Promise<void> {
     await this.ensureLoaded();
@@ -333,7 +398,7 @@ export class ConversationServer extends Server<Env> {
       const expiresAt = Number(k.slice(EXP_PREFIX.length, EXP_PREFIX.length + 16));
       if (expiresAt <= now) {
         ids.push(rec.id);
-        ops.push(this.ctx.storage.delete(k));
+        ops.push(this.ctx.storage.delete([k, `${SEEN_PREFIX}${rec.id}`]));
         if (rec.msgKey) ops.push(this.ctx.storage.delete(rec.msgKey));
         if (rec.mediaId) {
           ops.push(this.env.MEDIA.delete(this.mediaKey(rec.mediaId)));
@@ -454,6 +519,9 @@ export class ConversationServer extends Server<Env> {
       ops.push(this.ctx.storage.delete(k));
       if (m.media?.id) ops.push(this.env.MEDIA.delete(this.mediaKey(m.media.id)));
     }
+    // Timers waiting for messages that no longer exist.
+    const unseen = await this.ctx.storage.list({ prefix: SEEN_PREFIX });
+    for (const k of unseen.keys()) ops.push(this.ctx.storage.delete(k));
     await Promise.all(ops);
   }
 
@@ -478,6 +546,7 @@ export class ConversationServer extends Server<Env> {
       }
     }
     for (const key of mediaKeys) ops.push(this.env.MEDIA.delete(key));
+    for (const id of ids) ops.push(this.ctx.storage.delete(`${SEEN_PREFIX}${id}`));
     await Promise.all(ops);
 
     this.broadcastAll({ type: "messages:deleted", ids: [...ids] });

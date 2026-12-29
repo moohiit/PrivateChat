@@ -28,6 +28,9 @@ export type ChatMessage = {
   sentAt: number;
   status: MessageStatus;
   image?: ChatImage;
+  /** Disappearing timer (ms). It starts when the recipient sees the message. */
+  ttl?: number;
+  /** Set once the timer has started: when the message disappears. */
   expiresAt?: number;
   replyTo?: string;
   reactions: Record<string, string>; // userId -> emoji
@@ -186,6 +189,24 @@ export function useChat(
 
     const send = (obj: unknown) => socket.send(JSON.stringify(obj));
 
+    // "Read" means the person could actually see the message: the chat is
+    // open and the tab is in front. Messages that arrive while the tab is
+    // hidden are marked read when it comes back. A disappearing message's
+    // timer starts on this receipt.
+    const unseen = new Set<string>();
+    const markSeen = (id: string) => {
+      if (document.visibilityState === "visible") {
+        send({ type: "receipt", id, state: "read" });
+      } else {
+        unseen.add(id);
+      }
+    };
+    const flushSeen = () => {
+      if (document.visibilityState !== "visible") return;
+      for (const id of unseen) send({ type: "receipt", id, state: "read" });
+      unseen.clear();
+    };
+
     const onMessage = async (event: MessageEvent) => {
       let msg: ChatServerMessage;
       try {
@@ -216,6 +237,7 @@ export function useChat(
               text,
               sentAt: msg.sentAt,
               status: "read",
+              ttl: msg.ttl,
               expiresAt: msg.expiresAt,
               replyTo: msg.replyTo,
               reactions: {},
@@ -233,9 +255,18 @@ export function useChat(
           if (msg.media) void hydrateImage(msg.id, msg.media);
           scheduleLocalExpiry(msg.id, msg.expiresAt);
           send({ type: "receipt", id: msg.id, state: "delivered" });
-          send({ type: "receipt", id: msg.id, state: "read" });
+          markSeen(msg.id);
           return;
         }
+        case "message:expiry":
+          setState((s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === msg.id ? { ...m, expiresAt: msg.expiresAt } : m,
+            ),
+          }));
+          scheduleLocalExpiry(msg.id, msg.expiresAt);
+          return;
         case "receipt": {
           setState((s) => ({
             ...s,
@@ -323,6 +354,7 @@ export function useChat(
               text,
               sentAt: m.sentAt,
               status: "read",
+              ttl: m.ttl,
               expiresAt: m.expiresAt,
               replyTo: m.replyTo,
               reactions: m.reactions ?? {},
@@ -336,6 +368,9 @@ export function useChat(
           for (const m of msg.messages) {
             if (m.media) void hydrateImage(m.id, m.media);
             scheduleLocalExpiry(m.id, m.expiresAt);
+            // A saved disappearing message from the peer that this person is
+            // seeing for the first time: its timer starts now.
+            if (m.from !== selfUserId && m.ttl && !m.expiresAt) markSeen(m.id);
           }
           return;
         }
@@ -365,6 +400,7 @@ export function useChat(
     socket.addEventListener("message", onMessage);
     socket.addEventListener("open", onOpen);
     socket.addEventListener("close", onClose);
+    document.addEventListener("visibilitychange", flushSeen);
     const urls = objectUrls.current;
     const timers = expiryTimers.current;
     const waiting = queued.current;
@@ -372,6 +408,7 @@ export function useChat(
       socket.removeEventListener("message", onMessage);
       socket.removeEventListener("open", onOpen);
       socket.removeEventListener("close", onClose);
+      document.removeEventListener("visibilitychange", flushSeen);
       waiting.clear();
       socket.close();
       socketRef.current = null;
@@ -389,8 +426,8 @@ export function useChat(
       if (!trimmed) return;
       const id = randomId();
       const sentAt = Date.now();
-      const expiresAt =
-        disappearRef.current > 0 ? sentAt + disappearRef.current : undefined;
+      // A disappearing message's clock starts when the peer sees it.
+      const ttl = disappearRef.current > 0 ? disappearRef.current : undefined;
       const optimistic: ChatMessage = {
         id,
         from: selfUserId,
@@ -398,12 +435,11 @@ export function useChat(
         text: trimmed,
         sentAt,
         status: "sending",
-        expiresAt,
+        ttl,
         replyTo,
         reactions: {},
       };
       setState((s) => ({ ...s, messages: [...s.messages, optimistic] }));
-      scheduleLocalExpiry(id, expiresAt);
 
       try {
         if (!key) throw new Error("no key");
@@ -432,8 +468,8 @@ export function useChat(
     async (file: File, replyTo?: string) => {
       const id = randomId();
       const sentAt = Date.now();
-      const expiresAt =
-        disappearRef.current > 0 ? sentAt + disappearRef.current : undefined;
+      // A disappearing message's clock starts when the peer sees it.
+      const ttl = disappearRef.current > 0 ? disappearRef.current : undefined;
       const localUrl = trackUrl(URL.createObjectURL(file));
       const optimistic: ChatMessage = {
         id,
@@ -442,13 +478,12 @@ export function useChat(
         text: "",
         sentAt,
         status: "sending",
-        expiresAt,
+        ttl,
         replyTo,
         reactions: {},
         image: { url: localUrl, status: "ready" },
       };
       setState((s) => ({ ...s, messages: [...s.messages, optimistic] }));
-      scheduleLocalExpiry(id, expiresAt);
 
       try {
         const media = await uploadImage(
@@ -483,8 +518,8 @@ export function useChat(
     async (blob: Blob, mime: string, duration: number, replyTo?: string) => {
       const id = randomId();
       const sentAt = Date.now();
-      const expiresAt =
-        disappearRef.current > 0 ? sentAt + disappearRef.current : undefined;
+      // A disappearing message's clock starts when the peer sees it.
+      const ttl = disappearRef.current > 0 ? disappearRef.current : undefined;
       const localUrl = trackUrl(URL.createObjectURL(blob));
       const optimistic: ChatMessage = {
         id,
@@ -493,7 +528,7 @@ export function useChat(
         text: "",
         sentAt,
         status: "sending",
-        expiresAt,
+        ttl,
         replyTo,
         reactions: {},
         // placeholder so it renders as an audio player immediately
@@ -504,7 +539,6 @@ export function useChat(
         },
       };
       setState((s) => ({ ...s, messages: [...s.messages, optimistic] }));
-      scheduleLocalExpiry(id, expiresAt);
 
       try {
         const media = await uploadAudio(
@@ -541,8 +575,8 @@ export function useChat(
     async (file: File, replyTo?: string) => {
       const id = randomId();
       const sentAt = Date.now();
-      const expiresAt =
-        disappearRef.current > 0 ? sentAt + disappearRef.current : undefined;
+      // A disappearing message's clock starts when the peer sees it.
+      const ttl = disappearRef.current > 0 ? disappearRef.current : undefined;
       const localUrl = trackUrl(URL.createObjectURL(file));
       const optimistic: ChatMessage = {
         id,
@@ -551,7 +585,7 @@ export function useChat(
         text: "",
         sentAt,
         status: "sending",
-        expiresAt,
+        ttl,
         replyTo,
         reactions: {},
         image: {
@@ -568,7 +602,6 @@ export function useChat(
         },
       };
       setState((s) => ({ ...s, messages: [...s.messages, optimistic] }));
-      scheduleLocalExpiry(id, expiresAt);
 
       try {
         const media = await uploadFile(

@@ -237,8 +237,9 @@ async function main() {
     lastPreview(bMsgs, cid) === null && (await storedPreview(B, "bob", cid)) === undefined,
   );
 
-  // Disappearing message: gone from the list when it expires.
-  send(aRoom, { type: "disappear:set", ttl: 1500 });
+  // Disappearing message: gone from the list when it expires. Its 5-second
+  // timer (the minimum) starts when the recipient has seen it.
+  send(aRoom, { type: "disappear:set", ttl: 5000 });
   await wait(300);
   send(aRoom, { type: "message:send", id: "d1", ciphertext: "ENC-D1", iv: "IV-D1", sentAt: Date.now() });
   await wait(400);
@@ -246,7 +247,8 @@ async function main() {
     "disappearing message appears in the list while it lives",
     lastPreview(bMsgs, cid)?.kind === "text",
   );
-  await wait(2500);
+  send(bRoom, { type: "receipt", id: "d1", state: "read" });
+  await wait(6000);
   check(
     "expired message clears the preview",
     lastPreview(bMsgs, cid) === null && (await storedPreview(B, "bob", cid)) === undefined,
