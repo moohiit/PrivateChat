@@ -36,6 +36,8 @@ export type ChatMessage = {
 
 export type ChatState = {
   messages: ChatMessage[];
+  /** The room connection is open. Until then nothing reaches the other person. */
+  connected: boolean;
   peerOnline: boolean;
   peerTyping: boolean;
   keyReady: boolean;
@@ -63,6 +65,7 @@ export function useChat(
 ) {
   const [state, setState] = useState<ChatState>({
     messages: [],
+    connected: false,
     peerOnline: false,
     peerTyping: false,
     keyReady: getConversationKey(conversationId) !== null,
@@ -73,6 +76,8 @@ export function useChat(
   const socketRef = useRef<ReturnType<typeof createConversationSocket> | null>(
     null,
   );
+  /** Ids of text messages sent while the room connection was not open. */
+  const queued = useRef<Set<string>>(new Set());
   const typingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSent = useRef(false);
   const objectUrls = useRef<Set<string>>(new Set());
@@ -343,11 +348,31 @@ export function useChat(
       }
     };
 
+    // Messages sent while the connection was down are held by the socket and
+    // go out when it opens; only then are they shown as sent.
+    const onOpen = () =>
+      setState((s) => ({
+        ...s,
+        connected: true,
+        messages: s.messages.map((m) =>
+          m.mine && m.status === "sending" && queued.current.has(m.id)
+            ? { ...m, status: "sent" }
+            : m,
+        ),
+      }));
+    const onClose = () => setState((s) => ({ ...s, connected: false }));
+
     socket.addEventListener("message", onMessage);
+    socket.addEventListener("open", onOpen);
+    socket.addEventListener("close", onClose);
     const urls = objectUrls.current;
     const timers = expiryTimers.current;
+    const waiting = queued.current;
     return () => {
       socket.removeEventListener("message", onMessage);
+      socket.removeEventListener("open", onOpen);
+      socket.removeEventListener("close", onClose);
+      waiting.clear();
       socket.close();
       socketRef.current = null;
       for (const url of urls) URL.revokeObjectURL(url);
@@ -383,7 +408,8 @@ export function useChat(
       try {
         if (!key) throw new Error("no key");
         const { ciphertext, iv } = await encryptMessage(key, trimmed);
-        socketRef.current?.send(
+        const socket = socketRef.current;
+        socket?.send(
           JSON.stringify({
             type: "message:send",
             id,
@@ -393,7 +419,8 @@ export function useChat(
             replyTo,
           }),
         );
-        markStatus(setState, id, "sent");
+        if (socket?.readyState === WebSocket.OPEN) markStatus(setState, id, "sent");
+        else queued.current.add(id); // goes out, and is marked sent, on open
       } catch {
         markStatus(setState, id, "failed");
       }

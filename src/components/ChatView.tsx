@@ -110,6 +110,7 @@ export default function ChatView({
   const peerName = peerProfile?.displayName || peer.username;
   const {
     messages,
+    connected,
     peerOnline,
     peerTyping,
     keyReady,
@@ -370,7 +371,7 @@ export default function ChatView({
       <div className="flex items-center justify-between gap-2 border-b border-border-soft px-4 py-2">
         <button
           onClick={() => setPersist(!persistMine)}
-          disabled={!keyReady}
+          disabled={!keyReady || !connected}
           className="flex items-center gap-2 text-xs disabled:opacity-50"
           title="Both people must enable saving for history (and photos) to persist"
         >
@@ -420,7 +421,7 @@ export default function ChatView({
             <button
               key={opt.ttl}
               onClick={() => setDisappear(opt.ttl)}
-              disabled={!keyReady}
+              disabled={!keyReady || !connected}
               aria-pressed={disappearTtl === opt.ttl}
               className={`rounded-md px-2 py-1 text-xs disabled:opacity-40 ${
                 disappearTtl === opt.ttl
@@ -433,6 +434,8 @@ export default function ChatView({
           ))}
         </div>
       </div>
+
+      <ConnectionNotice connected={connected} />
 
       {error && (
         <button
@@ -1066,4 +1069,36 @@ function Banner({ children }: { children: React.ReactNode }) {
 function formatTime(ts: number): string {
   const d = new Date(ts);
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/**
+ * Says so when the chat room is not connected. A short drop is normal (the
+ * socket reconnects by itself), so the warning waits a few seconds before it
+ * says more than "connecting".
+ */
+function ConnectionNotice({ connected }: { connected: boolean }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (connected) return;
+    const timer = setTimeout(() => setSlow(true), 5000);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [connected]);
+  if (connected) return null;
+  return (
+    <div
+      role="status"
+      className={`border-b px-4 py-1.5 text-xs ${
+        slow
+          ? "border-warn/30 bg-warn/10 text-warn"
+          : "border-border-soft text-faint"
+      }`}
+    >
+      {slow
+        ? "Can't reach the chat server. Retrying… Messages you send wait here and go out when it is back; saving and the timer can't be changed until then."
+        : "Connecting to the chat…"}
+    </div>
+  );
 }
