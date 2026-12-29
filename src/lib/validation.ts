@@ -26,10 +26,46 @@ export const wrappedKeySchema = z.object({
   iv: b64,
 });
 
+/**
+ * A recovery code's auth value (base64 of 32 bytes) and the copy of the
+ * private key locked with the code. See src/lib/crypto/recovery.ts.
+ */
+export const recoverySchema = z.object({
+  auth: z.string().min(40).max(64),
+  wrappedKey: wrappedKeySchema,
+});
+
 export const signupSchema = z.object({
   username: usernameSchema,
   password: passwordSchema,
   publicKey: publicKeySchema,
+  wrappedKey: wrappedKeySchema,
+  // Optional so a browser that has not reloaded since this was added can
+  // still sign up; the dashboard then offers to create a code.
+  recovery: recoverySchema.optional(),
+});
+
+/** Set up or replace the recovery code: needs the current passphrase. */
+export const setRecoverySchema = recoverySchema.extend({
+  password: passwordSchema,
+});
+
+/** Forgot passphrase, step 1: prove the code, get the recovery copy. */
+export const recoverStartSchema = z.object({
+  username: usernameSchema,
+  auth: z.string().min(40).max(64),
+});
+
+/** Forgot passphrase, step 2: the new passphrase and the key locked with it. */
+export const recoverCompleteSchema = recoverStartSchema.extend({
+  password: passwordSchema,
+  wrappedKey: wrappedKeySchema,
+});
+
+/** Change the passphrase while signed in. */
+export const changePassphraseSchema = z.object({
+  currentPassword: passwordSchema,
+  password: passwordSchema,
   wrappedKey: wrappedKeySchema,
 });
 

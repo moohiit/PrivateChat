@@ -41,3 +41,6 @@ export async function verifyLogin(
   await verify(NO_ACCOUNT_HASH, password, OPTS).catch(() => false);
   return false;
 }
+
+/** The same check for a recovery code's auth value. */
+export const verifySecret = verifyLogin;

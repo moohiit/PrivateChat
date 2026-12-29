@@ -16,6 +16,7 @@ One-to-one chat where messages, photos, voice notes and files are encrypted in t
 - **Encryption in the browser.** Each account has an ECDH P-256 key pair made by Web Crypto. Two people derive a shared AES-256-GCM key (ECDH, then HKDF salted with the conversation id). Message text and file bytes are encrypted with it before they leave the device.
 - **Keys you can check.** Each chat shows a 60-digit safety number, computed on your device from your own key and the key saved for your contact. The first key seen for a contact is pinned; if the server ever returns a different one, the chat is blocked with a warning until you accept it.
 - **Saved or not, per chat.** By default the server relays messages and keeps none of them. If both people switch saving on, the ciphertext is stored so history survives a reload.
+- **A way back in.** Accounts have no email address, so there is no reset link. Instead, sign-up gives you a recovery code (also available later from the dashboard). With it, "Forgot your passphrase?" sets a new passphrase and keeps your key, contacts and saved history. You can also change the passphrase while signed in.
 - **Also:** photos, voice notes and files (encrypted, stored in R2), replies, reactions, edit, delete for everyone, disappearing messages, unread counts, profiles, restore on a new device from an encrypted key backup.
 
 ## What the server can and cannot see
@@ -80,7 +81,7 @@ Open two different browsers (or one normal and one private window), create two a
 npm run lint
 npm run typecheck          # the app
 npm run party:typecheck    # the Worker
-npm test                   # standalone checks: crypto, key backup, preview rules, request rules, sign-in
+npm test                   # standalone checks: crypto, key backup, preview rules, request rules, sign-in, recovery codes
 npm run test:realtime      # needs `npm run party:dev` and the database from .env
 npm run test:api           # needs the Worker and the app; set APP_URL if not on :3000
 ```
@@ -93,14 +94,13 @@ npm run test:api           # needs the Worker and the app; set APP_URL if not on
 
 ## Status
 
-Working and deployed: accounts, the request handshake, encrypted text and media, saving per conversation, delete, edit, reactions, replies, disappearing messages, unread counts, profiles, multi-device restore, safety numbers with key pinning, and the in-browser demo.
+Working and deployed: accounts, the request handshake, encrypted text and media, saving per conversation, delete, edit, reactions, replies, disappearing messages, unread counts, profiles, multi-device restore, safety numbers with key pinning, recovery codes for a forgotten passphrase, and the in-browser demo.
 
 Known gaps, in the order they matter (details in [SECURITY.md](SECURITY.md) and [ROADMAP.md](ROADMAP.md)):
 
 - The passphrase is sent to the server at sign-in. The fix is to derive a separate login secret in the browser.
 - Messages are not authenticated beyond AES-GCM, and there is no forward secrecy.
 - File names, types and sizes are not encrypted.
-- Chat requests to someone who is offline are held in memory and can be lost if the server restarts before they connect.
 - No account deletion, no blocking, no shared rate limiter.
 
 ## Design

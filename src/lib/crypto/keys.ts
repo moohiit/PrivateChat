@@ -71,10 +71,15 @@ export async function wrapPrivateKey(
 /**
  * Unwrap the private key with the passphrase. Throws if the passphrase is wrong
  * (AES-GCM auth tag fails), which we use to confirm the passphrase on login.
+ *
+ * The result is not extractable, which is what the app uses day to day. Pass
+ * `extractable: true` only to wrap the key again straight away (a new
+ * passphrase, a recovery code) and then drop it.
  */
 export async function unwrapPrivateKey(
   data: WrappedPrivateKey,
   passphrase: string,
+  { extractable = false }: { extractable?: boolean } = {},
 ): Promise<CryptoKey> {
   const wrappingKey = await deriveWrappingKey(passphrase, data.salt);
   return crypto.subtle.unwrapKey(
@@ -83,7 +88,7 @@ export async function unwrapPrivateKey(
     wrappingKey,
     { name: "AES-GCM", iv: data.iv as BufferSource },
     { name: "ECDH", namedCurve: CURVE },
-    false, // not extractable once unwrapped
+    extractable,
     ["deriveKey", "deriveBits"],
   );
 }

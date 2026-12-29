@@ -21,17 +21,20 @@ There are three servers: the Next.js app on Vercel (pages, sign-in, key and toke
 | Media | The file bytes are encrypted with the conversation key (AES-256-GCM, fresh IV) and uploaded to R2. |
 | Private key at rest | Wrapped with AES-256-GCM under a key from PBKDF2-SHA256(passphrase, 16-byte random salt, 310,000 iterations). |
 | Sign-in | The passphrase is sent to the server over HTTPS and checked against an Argon2id hash (19 MiB, 2 passes). |
+| Recovery code | 25 random characters (125 bits). HKDF-SHA256 turns it into two unrelated values: an auth value, sent to the server and stored as an Argon2id hash, and an AES-256-GCM key that locks a second copy of the private key and never leaves the browser. |
 
 The same two long-term keys are used for the life of a conversation, so there is no forward secrecy.
 
 ## Where keys live
 
 - **Private key, wrapped.** In the browser's IndexedDB, and the same wrapped blob on the server (the `key_backups` table) so another device can restore it.
+- **Private key, recovery copy.** On the server (the `recovery_keys` table), locked with a key derived from the recovery code. The server keeps a hash of the code's auth value, never the code. Making a new code replaces the copy and the hash, so the old code stops working.
 - **Private key, unwrapped.** Only in the browser. It is imported as a non-extractable `CryptoKey`, held in memory, and also cached in IndexedDB so a reload does not ask for the passphrase again. Scripts running on the site's origin can use that key but cannot export it. It is removed on sign-out.
 - **Own public key.** Saved in IndexedDB when the account is created. This local copy, not the server's, is what the safety number uses.
 - **Contacts' public keys.** Fetched from the server and pinned in IndexedDB on first use (see below).
 - **Conversation keys.** Derived when needed and held in memory only.
 - **Passphrase.** Not stored anywhere. It is sent to the server at sign-up and at every sign-in.
+- **Recovery code.** Shown once, at sign-up or when a new one is made, and kept by you. Not stored anywhere by the app.
 
 ## What the servers can see
 
@@ -57,6 +60,8 @@ A server that hands out public keys could hand out its own instead and sit in th
 **Safety number.** Each chat has a 60-digit number, a hash of the two public keys. It is computed on your device from your own public key as stored in your browser (not a copy fetched from the server) and the key pinned for your contact. If you and your contact read the same number to each other over another channel, neither key was swapped. A server cannot make the two numbers agree by lying about keys, because each side uses its own local key. The number says nothing about a compromised device, and nothing compares it for you: you have to do it.
 
 **Pinned keys (trust on first use).** The first public key your device sees for a contact is saved in IndexedDB. Every later session compares what the server returns with that pin. If it differs, the new key is not used: no conversation key is derived, the chat cannot be opened, and a warning shows the safety number for the new key. Messages flow again only after you accept it. PrivateChat has no key rotation, so a changed key should not occur in normal use. Pins are per browser; a new device starts with none and trusts the first key it is given, which is why comparing safety numbers still matters.
+
+**Forgot passphrase.** On "Forgot your passphrase?" the browser derives the auth value from the recovery code and sends it with the username. If the server's hash matches, it returns the recovery copy and the public key on record; the same answer, after the same hashing, is given for an unknown username, an account without a code and a wrong code, and five tries a minute per address and ten an hour per username are allowed. The browser opens the copy with the code, checks that it is the account's key (and, if this device already knows the account, the key it knows), locks it with the new passphrase and sends that, with the auth value again, to replace the passphrase hash and the key backup in one write. The key pair does not change, so contacts see no key change and saved history stays readable. Making a new code, or changing the passphrase while signed in, needs the current passphrase as well as the session. A device that still holds the key locked with an old passphrase replaces it from the backup at the next sign-in, but only if the backup holds the same key pair.
 
 **Restoring on a new device.** The key backup comes from the server together with the public key on record. After the passphrase unwraps the private key, the browser checks that the public key really belongs to it before saving anything. The private key is non-extractable, so the check is done with a throwaway key pair: `ECDH(private, ephemeralPublic)` must equal `ECDH(ephemeralPrivate, claimedPublic)`. If they differ, the restore is refused and nothing is written.
 
@@ -86,19 +91,19 @@ In rough order of importance.
 
 1. **The server sees the passphrase.** The same passphrase signs you in and wraps your private key, and the server stores the wrapped key. It does not keep the passphrase, but while it handles a sign-up or sign-in it holds both halves, so anyone who can run code in that server, or read its request bodies, could unwrap private keys. For the same reason this is not a zero-knowledge design.
    *Fix:* derive two independent values from the passphrase in the browser (for example a slow KDF followed by HKDF with two labels). Send one as the login secret, which the server hashes as it hashes the passphrase today, and keep the other, which never leaves the browser, for wrapping the key. Existing accounts would be re-wrapped at their next sign-in.
-2. **A new device trusts the backup it is given.** The restore check proves the backup's public key matches its private key. It does not prove the backup is the one you uploaded. A server that had your passphrase (limit 1) could give a new device a different, self-consistent key pair. Contacts who already pinned your key would get a key-changed warning. Fixing limit 1 closes this as well.
-3. **Messages are not authenticated beyond AES-GCM.** AES-GCM guarantees that a ciphertext was made with the conversation key and was not altered. Nothing binds it to a sender, a message id, a time or a position. Both people hold the same key, and the "from" label, the order, edits, deletes, receipts, typing and reactions are whatever the relay says. A dishonest relay could replay an old message, reorder or drop messages, attribute a message to the other person, or issue deletes. It could not read messages or write new text.
+2. **Anyone with the recovery code and the username can take over the account.** That is the point of the code, so it has to be kept as privately as the passphrase. The code itself is never sent, and guessing it from the stored hash means guessing 125 random bits. Sessions opened before a passphrase reset stay valid until they expire (limit 10).
+3. **A new device trusts the backup it is given.** The restore check proves the backup's public key matches its private key. It does not prove the backup is the one you uploaded. A server that had your passphrase (limit 1) could give a new device a different, self-consistent key pair. Contacts who already pinned your key would get a key-changed warning. Fixing limit 1 closes this as well.
+4. **Messages are not authenticated beyond AES-GCM.** AES-GCM guarantees that a ciphertext was made with the conversation key and was not altered. Nothing binds it to a sender, a message id, a time or a position. Both people hold the same key, and the "from" label, the order, edits, deletes, receipts, typing and reactions are whatever the relay says. A dishonest relay could replay an old message, reorder or drop messages, attribute a message to the other person, or issue deletes. It could not read messages or write new text.
    *Fix:* pass the message id, sender and conversation id as AES-GCM additional data, and add a version marker for stored history.
-4. **No forward secrecy.** If a private key is ever exposed, every message captured from that conversation, past and future, can be decrypted. A ratchet would address this; it is a large change.
-5. **Metadata is in the clear.** See the table above. File name, type and size could be moved inside the encrypted payload.
-6. **The code is delivered by the server.** As with any web app, the JavaScript that does the encryption is served on each visit. A compromised host could serve different code. The CSP still allows inline scripts (`'unsafe-inline'`); a nonce-based policy is the next step there.
-7. **The unwrapped key is cached in the browser.** It is non-extractable, but a script injected into the page could use it while you are signed in.
-8. **Key wrapping strength.** PBKDF2 with 310,000 iterations is below the 600,000 that OWASP currently recommends for PBKDF2-HMAC-SHA256. The wrapped key is held by the server, so it can be guessed against offline; use a long passphrase. Raising the count needs a re-wrap at sign-in.
-9. **Sessions cannot be revoked.** Signing out deletes the cookie; the 7-day token stays valid if it was copied.
-10. **Rate limiting is per server instance** and covers only sign-up and sign-in. A shared store is needed for a real limit.
-11. **Uploads.** There is no per-user quota, and whether an upload is exempt from the 30-day cleanup is taken from the client's request.
-12. **Tokens travel in the URL query** to the Worker, so short-lived tokens appear in its request logs.
-13. **Requests to someone who is offline** are held in memory and can be lost if the lobby restarts first. This is a reliability gap, not a privacy one.
+5. **No forward secrecy.** If a private key is ever exposed, every message captured from that conversation, past and future, can be decrypted. A ratchet would address this; it is a large change.
+6. **Metadata is in the clear.** See the table above. File name, type and size could be moved inside the encrypted payload.
+7. **The code is delivered by the server.** As with any web app, the JavaScript that does the encryption is served on each visit. A compromised host could serve different code. The CSP still allows inline scripts (`'unsafe-inline'`); a nonce-based policy is the next step there.
+8. **The unwrapped key is cached in the browser.** It is non-extractable, but a script injected into the page could use it while you are signed in.
+9. **Key wrapping strength.** PBKDF2 with 310,000 iterations is below the 600,000 that OWASP currently recommends for PBKDF2-HMAC-SHA256. The wrapped key is held by the server, so it can be guessed against offline; use a long passphrase. Raising the count needs a re-wrap at sign-in.
+10. **Sessions cannot be revoked.** Signing out deletes the cookie; the 7-day token stays valid if it was copied.
+11. **Rate limiting is per server instance** and covers only sign-up, sign-in and recovery. A shared store is needed for a real limit.
+12. **Uploads.** There is no per-user quota, and whether an upload is exempt from the 30-day cleanup is taken from the client's request.
+13. **Tokens travel in the URL query** to the Worker, so short-lived tokens appear in its request logs.
 
 ## Reporting a problem
 

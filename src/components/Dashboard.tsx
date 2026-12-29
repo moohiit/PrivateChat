@@ -11,20 +11,37 @@ import {
 import ChatView from "@/components/ChatView";
 import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import SecurityCard, { useRecoveryStatus } from "@/components/SecurityCard";
 import { useProfile } from "@/lib/client/profile";
 import type { Conversation, PreviewKind } from "@/lib/protocol";
 
-export default function Dashboard({ selfUserId }: { selfUserId: string }) {
+export default function Dashboard({
+  selfUserId,
+  selfUsername,
+}: {
+  selfUserId: string;
+  selfUsername: string;
+}) {
   return (
     <LobbyProvider selfUserId={selfUserId}>
-      <DashboardInner />
+      <DashboardInner selfUsername={selfUsername} />
     </LobbyProvider>
   );
 }
 
-function DashboardInner() {
+function DashboardInner({ selfUsername }: { selfUsername: string }) {
   const { status, error, clearError, conversations, selfUserId } = useLobby();
   const [openId, setOpenId] = useState<string | null>(null);
+  const recovery = useRecoveryStatus();
+  const security = (
+    <SecurityCard
+      userId={selfUserId}
+      username={selfUsername}
+      status={recovery.status}
+      onChanged={recovery.refresh}
+    />
+  );
+  const missingRecovery = recovery.status?.enabled === false;
 
   // Errors from the lobby (a refused request, a declined one) show as a
   // notice at the top of the screen, then are cleared.
@@ -54,6 +71,7 @@ function DashboardInner() {
         <StatusBadge status={status} />
       </div>
 
+      {missingRecovery && security}
       <VisibilityCard />
       <NewChatCard />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -61,6 +79,7 @@ function DashboardInner() {
         <OnlineCard onOpen={(c) => setOpenId(c.conversationId)} />
       </div>
       <ConversationsCard onOpen={(c) => setOpenId(c.conversationId)} />
+      {!missingRecovery && security}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { signupSchema } from "@/lib/validation";
 import { createUser, createKeyBackup, getUserByUsername } from "@/lib/users";
 import { hashPassword } from "@/lib/auth-hash";
 import { createSession } from "@/lib/session";
+import { saveRecovery } from "@/lib/recovery";
 import { newId } from "@/lib/ids";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const { username, password, publicKey, wrappedKey } = parsed.data;
+  const { username, password, publicKey, wrappedKey, recovery } = parsed.data;
 
   if (await getUserByUsername(username)) {
     return NextResponse.json({ error: "username taken" }, { status: 409 });
@@ -43,6 +44,12 @@ export async function POST(req: Request) {
   // Store the encrypted key backup (the passphrase-wrapped private key). The
   // passphrase itself is only hashed above and is not stored.
   await createKeyBackup(id, wrappedKey);
+
+  // The recovery copy of the key, locked in the browser with the new
+  // recovery code; only a hash of the code's auth value is kept.
+  if (recovery) {
+    await saveRecovery(id, await hashPassword(recovery.auth), recovery.wrappedKey);
+  }
 
   await createSession({ userId: id, username });
   return NextResponse.json({ userId: id, username });

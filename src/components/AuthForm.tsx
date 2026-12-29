@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { signup, login } from "@/lib/client/auth";
 import Brand from "@/components/Brand";
+import RecoveryCodeView from "@/components/RecoveryCodeView";
 
 type Mode = "signup" | "login";
 
@@ -15,6 +16,8 @@ export default function AuthForm({ mode }: { mode: Mode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // After sign-up: the new recovery code, shown before going on.
+  const [recovery, setRecovery] = useState<{ code: string; username: string } | null>(null);
 
   const isSignup = mode === "signup";
 
@@ -25,7 +28,9 @@ export default function AuthForm({ mode }: { mode: Mode }) {
     setBusy(true);
     try {
       if (isSignup) {
-        await signup(username, password);
+        const created = await signup(username, password);
+        setRecovery({ code: created.recoveryCode, username: created.username });
+        return;
       } else {
         const res = await login(username, password);
         if (!res.hasLocalKey) {
@@ -41,6 +46,33 @@ export default function AuthForm({ mode }: { mode: Mode }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (recovery) {
+    return (
+      <div className="w-full max-w-sm">
+        <div className="mb-8 flex justify-center sm:justify-start">
+          <Brand size="md" />
+        </div>
+        <div className="surface p-6 sm:p-7">
+          <span className="identifier text-xs uppercase tracking-[0.2em] text-accent">
+            one more step
+          </span>
+          <h1 className="mb-4 mt-2 text-2xl font-semibold tracking-tight">
+            Save your recovery code
+          </h1>
+          <RecoveryCodeView
+            code={recovery.code}
+            username={recovery.username}
+            doneLabel="Go to my chats"
+            onDone={() => {
+              router.push("/");
+              router.refresh();
+            }}
+          />
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -122,6 +154,10 @@ export default function AuthForm({ mode }: { mode: Mode }) {
           </>
         ) : (
           <>
+            <Link href="/recover" className="text-accent hover:underline">
+              Forgot your passphrase?
+            </Link>
+            <span className="mx-2 text-faint">·</span>
             Need an account?{" "}
             <Link href="/signup" className="text-accent hover:underline">
               Create one
@@ -135,7 +171,8 @@ export default function AuthForm({ mode }: { mode: Mode }) {
           Your passphrase encrypts your private key in this browser, and it is
           also sent to the server to sign you in. The server stores a hash, not
           the passphrase, but it does see it, so use one you use nowhere else.
-          If you lose it, your key and saved history can&apos;t be recovered.
+          Next you get a recovery code: with it you can set a new passphrase if
+          you ever forget this one.
         </p>
       ) : (
         <p className="mt-4 text-center text-xs leading-relaxed text-faint">

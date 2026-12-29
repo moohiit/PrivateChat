@@ -33,3 +33,18 @@ CREATE TABLE IF NOT EXISTS key_backups (
   salt      TEXT NOT NULL,  -- base64 PBKDF2 salt
   iv        TEXT NOT NULL   -- base64 AES-GCM iv
 );
+
+-- Recovery copy of the private key, for a forgotten passphrase. The browser
+-- locks it with a key derived from the account's recovery code (HKDF label
+-- "wrap"); the server never sees that key. It also derives an "auth" value
+-- from the code (HKDF label "auth") and the server keeps only its Argon2id
+-- hash, which it checks before handing the copy out. See
+-- src/lib/crypto/recovery.ts. The routes also create this table on first use.
+CREATE TABLE IF NOT EXISTS recovery_keys (
+  user_id     TEXT PRIMARY KEY REFERENCES users(id),
+  auth_hash   TEXT NOT NULL,     -- Argon2id hash of the recovery auth value
+  wrapped     TEXT NOT NULL,     -- base64 AES-GCM-wrapped PKCS8 private key
+  salt        TEXT NOT NULL,     -- base64 salt mixed into the HKDF label
+  iv          TEXT NOT NULL,     -- base64 AES-GCM iv
+  created_at  INTEGER NOT NULL   -- unix epoch millis
+);

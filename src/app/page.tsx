@@ -27,7 +27,7 @@ export default async function Home() {
 
         <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
           <UnlockGate userId={session.userId} username={session.username}>
-            <Dashboard selfUserId={session.userId} />
+            <Dashboard selfUserId={session.userId} selfUsername={session.username} />
           </UnlockGate>
         </main>
       </div>
