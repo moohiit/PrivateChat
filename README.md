@@ -79,7 +79,7 @@ Open two different browsers (or one normal and one private window), create two a
 npm run lint
 npm run typecheck          # the app
 npm run party:typecheck    # the Worker
-npm test                   # standalone checks: crypto, key backup, preview rules
+npm test                   # standalone checks: crypto, key backup, preview rules, sign-in
 npm run test:realtime      # needs `npm run party:dev` and the database from .env
 npm run test:api           # needs the Worker and the app; set APP_URL if not on :3000
 ```

@@ -22,6 +22,22 @@ export function hashPassword(password: string): Promise<string> {
   return hash(password, OPTS);
 }
 
-export function verifyPassword(stored: string, password: string): Promise<boolean> {
-  return verify(stored, password, OPTS);
+// An Argon2id hash of random bytes that were thrown away, made with OPTS. No
+// passphrase matches it. It exists so a sign-in for a name that has no account
+// costs the same work as one that has.
+const NO_ACCOUNT_HASH =
+  "$argon2id$v=19$m=19456,t=2,p=1$i25dfD5tvGl+Kq2rZlAQfw$qL1/ZS40v0CQ3irA6Lcwj9cVfP6Clnb32CtjUGLMsCU";
+
+/**
+ * Check a sign-in. With no account (`stored` undefined) the same amount of
+ * hashing is done before answering no, so the response time does not tell a
+ * caller whether the username exists.
+ */
+export async function verifyLogin(
+  stored: string | undefined,
+  password: string,
+): Promise<boolean> {
+  if (stored) return verify(stored, password, OPTS);
+  await verify(NO_ACCOUNT_HASH, password, OPTS).catch(() => false);
+  return false;
 }

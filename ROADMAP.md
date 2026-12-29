@@ -145,8 +145,7 @@ server does not keep the passphrase it is sent; SECURITY.md explains that limit.
 - [x] Key-unlock gate: unwrapped key cached in IndexedDB (survives reload); passphrase
       prompt only when needed; "Open" gated on key-ready to avoid a derive race.
 - [x] Verified via `scripts/persistence-check.ts` (ephemeral vs stored, replay, clear).
-- Known gap: conversation LIST doesn't persist across reload yet (handshake re-needed);
-  stored message history does. Candidate for a Phase 7 polish item.
+- The conversation list did not survive a reload at this point; Phase 7 fixed that.
 
 ### Phase 7 — UX polish ✅
 - [x] Conversation list: **server-authoritative** (lobby persists contacts for both

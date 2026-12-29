@@ -364,12 +364,40 @@ export class ConversationServer extends Server<Env> {
     return `${MSG_PREFIX}${String(m.sentAt).padStart(16, "0")}:${m.id}`;
   }
 
+  /**
+   * The saved history a member gets when they open the chat: the newest
+   * MAX_HISTORY messages. Anything older can never be shown again, so it is
+   * deleted here, with its media, instead of staying on the server unread.
+   */
   private async loadHistory(): Promise<StoredMessage[]> {
     const map = await this.ctx.storage.list<StoredMessage>({
       prefix: MSG_PREFIX,
     });
-    const all = [...map.values()].sort((a, b) => a.sentAt - b.sentAt);
-    return all.slice(-MAX_HISTORY);
+    const all = [...map.entries()].sort((a, b) => a[1].sentAt - b[1].sentAt);
+    const overflow = all.length - MAX_HISTORY;
+    if (overflow > 0) {
+      try {
+        await this.dropStored(all.slice(0, overflow));
+      } catch {
+        /* best-effort; the next open tries again */
+      }
+    }
+    return all.slice(-MAX_HISTORY).map(([, m]) => m);
+  }
+
+  /** Delete stored messages and the media objects they point at. */
+  private async dropStored(entries: [string, StoredMessage][]): Promise<void> {
+    const ops: Promise<unknown>[] = [];
+    // storage.delete takes at most 128 keys in one call.
+    for (let i = 0; i < entries.length; i += 128) {
+      ops.push(
+        this.ctx.storage.delete(entries.slice(i, i + 128).map(([k]) => k)),
+      );
+    }
+    for (const [, m] of entries) {
+      if (m.media?.id) ops.push(this.env.MEDIA.delete(this.mediaKey(m.media.id)));
+    }
+    await Promise.all(ops);
   }
 
   /**

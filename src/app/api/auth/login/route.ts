@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { loginSchema } from "@/lib/validation";
 import { getUserByUsername } from "@/lib/users";
-import { verifyPassword } from "@/lib/auth-hash";
+import { verifyLogin } from "@/lib/auth-hash";
 import { createSession } from "@/lib/session";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 
@@ -23,8 +23,9 @@ export async function POST(req: Request) {
   const { username, password } = parsed.data;
   const user = await getUserByUsername(username);
 
-  // Verify even when the user is missing-ish to keep timing uniform-ish.
-  const ok = user ? await verifyPassword(user.pwd_hash, password) : false;
+  // The hashing is done whether or not the account exists, so the response
+  // time does not reveal which usernames are taken.
+  const ok = await verifyLogin(user?.pwd_hash, password);
   if (!user || !ok) {
     return NextResponse.json({ error: "invalid credentials" }, { status: 401 });
   }
