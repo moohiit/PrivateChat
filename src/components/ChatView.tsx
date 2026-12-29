@@ -11,6 +11,9 @@ import { startWavRecording, type WavRecorder } from "@/lib/client/recorder";
 import { useProfile } from "@/lib/client/profile";
 import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import DisappearTimerDialog, {
+  formatDuration,
+} from "@/components/DisappearTimerDialog";
 import type { Conversation } from "@/lib/protocol";
 
 const DISAPPEAR_OPTIONS = [
@@ -416,7 +419,7 @@ export default function ChatView({
           <span aria-hidden>⏱</span>
           <span>Disappearing</span>
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           {DISAPPEAR_OPTIONS.map((opt) => (
             <button
               key={opt.ttl}
@@ -432,6 +435,27 @@ export default function ChatView({
               {opt.label}
             </button>
           ))}
+          <DisappearTimerDialog
+            current={disappearTtl}
+            onSave={setDisappear}
+            trigger={(() => {
+              const custom =
+                disappearTtl > 0 &&
+                !DISAPPEAR_OPTIONS.some((o) => o.ttl === disappearTtl);
+              return (
+                <button
+                  disabled={!keyReady || !connected}
+                  aria-pressed={custom}
+                  title="Set your own timer"
+                  className={`rounded-md px-2 py-1 text-xs disabled:opacity-40 ${
+                    custom ? "bg-accent font-semibold text-accent-ink" : "btn-ghost"
+                  }`}
+                >
+                  {custom ? formatDuration(disappearTtl) : "Custom"}
+                </button>
+              );
+            })()}
+          />
         </div>
       </div>
 
@@ -728,8 +752,15 @@ function Bubble({
               m.mine ? "text-accent-ink/70" : "text-faint"
             }`}
           >
-            {m.expiresAt && (
-              <span aria-label="disappearing message" title="disappearing">
+            {(m.expiresAt || m.ttl) && (
+              <span
+                aria-label="disappearing message"
+                title={
+                  m.expiresAt
+                    ? `disappears at ${new Date(m.expiresAt).toLocaleTimeString()}`
+                    : `disappears ${formatDuration(m.ttl!)} after it is seen`
+                }
+              >
                 ⏱
               </span>
             )}

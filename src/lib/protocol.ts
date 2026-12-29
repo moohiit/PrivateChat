@@ -117,11 +117,21 @@ export type StoredMessage = {
   iv?: string;
   media?: MediaRef; // optional image
   sentAt: number;
+  /**
+   * Disappearing messages: the timer (ms) the message was sent with. It starts
+   * only when the recipient has seen the message; until then there is no
+   * `expiresAt`.
+   */
+  ttl?: number;
   expiresAt?: number; // disappearing messages: epoch ms when it auto-deletes
   replyTo?: string; // id of the message this one quotes
   reactions?: Record<string, string>; // userId -> emoji (one per user)
   editedAt?: number; // set when the text was edited
 };
+
+/** Shortest and longest disappearing timer a conversation can use. */
+export const DISAPPEAR_MIN_MS = 5_000;
+export const DISAPPEAR_MAX_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 /** An item to delete: message id + its media id (so the blob can be removed). */
 export type DeleteItem = { id: string; mediaId?: string };
@@ -141,7 +151,7 @@ export type ChatClientMessage =
   | { type: "typing"; on: boolean }
   | { type: "persist:set"; on: boolean }
   | { type: "message:delete"; items: DeleteItem[] }
-  | { type: "disappear:set"; ttl: number } // ttl ms; 0 = off
+  | { type: "disappear:set"; ttl: number } // ttl ms; 0 = off, else DISAPPEAR_MIN_MS..DISAPPEAR_MAX_MS
   | { type: "reaction"; id: string; emoji: string; op: "add" | "remove" }
   | { type: "message:edit"; id: string; ciphertext: string; iv: string }
   | { type: "history:clear" };
@@ -156,10 +166,14 @@ export type ChatServerMessage =
       iv?: string;
       media?: MediaRef;
       sentAt: number;
+      /** Disappearing timer (ms); it starts once the recipient has seen it. */
+      ttl?: number;
       expiresAt?: number;
       replyTo?: string;
     }
   | { type: "receipt"; id: string; state: ReceiptState }
+  /** The recipient saw a disappearing message: it now goes at `expiresAt`. */
+  | { type: "message:expiry"; id: string; expiresAt: number }
   | { type: "peer:typing"; on: boolean }
   | { type: "peer:presence"; online: boolean }
   | { type: "persist:state"; mine: boolean; effective: boolean }

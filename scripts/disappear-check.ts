@@ -1,6 +1,7 @@
 /**
- * Verifies disappearing messages: TTL negotiation, expiresAt stamping, and the
- * server-side DO alarm sweep. Requires `wrangler dev`.
+ * Verifies disappearing messages: TTL negotiation and limits, the timer
+ * starting only when the recipient has seen the message, and the server-side
+ * DO alarm sweep. Requires `wrangler dev`.
  * Run: npx tsx scripts/disappear-check.ts
  */
 import "dotenv/config";
@@ -62,36 +63,59 @@ async function main() {
   const bWs = await room(cid, await ticket(B, "bob", cid, A), bMsgs);
   await wait(300);
 
-  // 1) Set a 1.5s disappearing timer → both members get disappear:state.
+  // 1) A timer below the 5s minimum is raised to 5s; both members hear it.
   send(aWs, { type: "disappear:set", ttl: 1500 });
   await wait(300);
   check(
-    "both members get disappear:state ttl=1500",
-    aMsgs.some((m) => m.type === "disappear:state" && m.ttl === 1500) &&
-      bMsgs.some((m) => m.type === "disappear:state" && m.ttl === 1500),
+    "both members get disappear:state ttl=5000 (raised to the minimum)",
+    aMsgs.some((m) => m.type === "disappear:state" && m.ttl === 5000) &&
+      bMsgs.some((m) => m.type === "disappear:state" && m.ttl === 5000),
   );
 
-  // 2) A sends a message → relay carries an expiresAt ~now+ttl.
+  // 2) A sends a message → relay carries the ttl, but no expiresAt yet: the
+  //    clock has not started because B has not seen it.
   send(aWs, { type: "message:send", id: "d1", ciphertext: "X", iv: "Y", sentAt: Date.now() });
   await wait(300);
   const relay = bMsgs.find((m) => m.type === "message:relay" && m.id === "d1");
-  const exp = relay?.expiresAt as number | undefined;
-  check("relay carries expiresAt", typeof exp === "number");
+  check("relay carries ttl=5000", relay?.ttl === 5000);
+  check("relay has no expiresAt before it is seen", !!relay && relay.expiresAt === undefined);
+
+  // 3) Not seen yet: nothing is deleted after the ttl has passed.
+  await wait(5500);
   check(
-    "expiresAt is ~now + 1.5s",
-    !!exp && exp > Date.now() && exp < Date.now() + 5000,
+    "an unseen message is not deleted when the ttl passes",
+    !bMsgs.some((m) => m.type === "messages:deleted"),
   );
 
-  // 3) After the timer, the DO alarm sweeps it → messages:deleted broadcast.
-  await wait(2500);
+  // 4) The sender's own "read" does not start it; B's "read" does.
+  send(aWs, { type: "receipt", id: "d1", state: "read" });
+  await wait(300);
   check(
-    "alarm deleted the message for everyone",
+    "the sender cannot start their own message's timer",
+    !aMsgs.some((m) => m.type === "message:expiry"),
+  );
+  const seenAt = Date.now();
+  send(bWs, { type: "receipt", id: "d1", state: "read" });
+  await wait(300);
+  const expA = aMsgs.find((m) => m.type === "message:expiry" && m.id === "d1");
+  const expB = bMsgs.find((m) => m.type === "message:expiry" && m.id === "d1");
+  const exp = expB?.expiresAt as number | undefined;
+  check("both members get message:expiry once it is seen", !!expA && !!expB);
+  check(
+    "expiresAt is ~seen + 5s",
+    !!exp && exp >= seenAt + 4500 && exp <= seenAt + 6000,
+  );
+
+  // 5) After the timer, the DO alarm sweeps it → messages:deleted broadcast.
+  await wait(6000);
+  check(
+    "alarm deleted the message for everyone after it was seen",
     bMsgs.some(
       (m) => m.type === "messages:deleted" && (m.ids as string[])?.includes("d1"),
     ),
   );
 
-  // 4) Turning it off → new messages have no expiresAt.
+  // 6) Turning it off → new messages have no expiresAt.
   send(aWs, { type: "disappear:set", ttl: 0 });
   await wait(300);
   send(aWs, { type: "message:send", id: "d2", ciphertext: "X", iv: "Y", sentAt: Date.now() });
