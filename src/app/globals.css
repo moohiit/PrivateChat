@@ -152,6 +152,74 @@ body {
   color: var(--faint);
 }
 
+/* Landing page: a soft light that follows the pointer (SpotlightCard). */
+.spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  background: radial-gradient(
+    18rem circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(182, 255, 60, 0.09),
+    transparent 60%
+  );
+}
+.spotlight:hover::before {
+  opacity: 1;
+}
+.spotlight:hover {
+  border-color: var(--border-strong);
+}
+
+/* Landing page: the accent headline gets a faint phosphor glow. */
+.text-glow {
+  text-shadow: 0 0 42px rgba(182, 255, 60, 0.28);
+}
+
+/* Landing page: a card edged by a slowly turning accent gradient. */
+@property --glow-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+.glow-border {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--bg-elevated), var(--bg-elevated)) padding-box,
+    conic-gradient(
+        from var(--glow-angle),
+        rgba(182, 255, 60, 0.55),
+        rgba(110, 231, 255, 0.25),
+        rgba(255, 255, 255, 0.06),
+        rgba(182, 255, 60, 0.55)
+      )
+      border-box;
+  animation: glow-turn 9s linear infinite;
+}
+@keyframes glow-turn {
+  to {
+    --glow-angle: 360deg;
+  }
+}
+
+/* Dialogs (ConfirmDialog): fade and settle in, fade out. */
+@keyframes dialog-fade-in {
+  from { opacity: 0; }
+}
+@keyframes dialog-fade-out {
+  to { opacity: 0; }
+}
+@keyframes dialog-pop-in {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 8px)) scale(0.97); }
+}
+.dialog-overlay[data-state="open"] { animation: dialog-fade-in 0.18s ease-out; }
+.dialog-overlay[data-state="closed"] { animation: dialog-fade-out 0.14s ease-in; }
+.dialog-content[data-state="open"] { animation: dialog-pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.dialog-content[data-state="closed"] { animation: dialog-fade-out 0.14s ease-in; }
+
 /* Live status dot. */
 .dot {
   box-shadow: 0 0 0 3px rgba(182, 255, 60, 0.18);

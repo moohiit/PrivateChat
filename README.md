@@ -30,6 +30,7 @@ The server cannot read message text or the contents of files. It can see who tal
 - **Cloudflare Worker** with two Durable Object classes ([PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver), deployed with Wrangler): the lobby (presence, requests, conversation list) and one room per conversation. Encrypted media goes to **R2**.
 - **Turso** (libSQL): accounts, public keys, passphrase hashes (Argon2id) and encrypted key backups. No messages.
 - **Web Crypto** in the browser: ECDH P-256, HKDF-SHA256, AES-256-GCM, PBKDF2. No crypto libraries.
+- **Interface:** [React Three Fiber](https://r3f.docs.pmnd.rs/) and three.js for the 3D scene on the landing page, [Motion](https://motion.dev/) for its scroll animations, [Radix](https://www.radix-ui.com/) for dialogs, [Sonner](https://sonner.emilkowal.ski/) for notices, [Lucide](https://lucide.dev/) icons.
 
 ## Local development
 
@@ -104,7 +105,7 @@ Known gaps, in the order they matter (details in [SECURITY.md](SECURITY.md) and 
 
 ## Design
 
-A custom look defined in [src/app/globals.css](src/app/globals.css): dark background, lime accent, monospace for identifiers, thin-bordered glass cards. Built mobile-first.
+A custom look defined in [src/app/globals.css](src/app/globals.css): dark background, lime accent, monospace for identifiers, thin-bordered glass cards. Built mobile-first. The landing page opens with a small 3D scene of two people passing sealed messages through a relay ([src/components/landing/](src/components/landing/)). It loads after the page, only in browsers that can draw it, stops while scrolled out of view, and stands still for people who ask their system for reduced motion; without WebGL a flat drawing takes its place.
 
 ## License
 

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import {
   LobbyProvider,
   useLobby,
@@ -9,6 +10,7 @@ import {
 } from "@/lib/client/lobby";
 import ChatView from "@/components/ChatView";
 import Avatar from "@/components/Avatar";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useProfile } from "@/lib/client/profile";
 import type { Conversation, PreviewKind } from "@/lib/protocol";
 
@@ -23,6 +25,14 @@ export default function Dashboard({ selfUserId }: { selfUserId: string }) {
 function DashboardInner() {
   const { status, error, clearError, conversations, selfUserId } = useLobby();
   const [openId, setOpenId] = useState<string | null>(null);
+
+  // Errors from the lobby (a refused request, a declined one) show as a
+  // notice at the top of the screen, then are cleared.
+  useEffect(() => {
+    if (!error) return;
+    toast.error(error);
+    clearError();
+  }, [error, clearError]);
 
   const active = conversations.find((c) => c.conversationId === openId) ?? null;
   if (active) {
@@ -43,16 +53,6 @@ function DashboardInner() {
         </h1>
         <StatusBadge status={status} />
       </div>
-
-      {error && (
-        <button
-          onClick={clearError}
-          className="flex items-center justify-between gap-3 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-left text-sm text-warn"
-        >
-          <span>{error}</span>
-          <span className="text-xs text-faint">dismiss</span>
-        </button>
-      )}
 
       <VisibilityCard />
       <NewChatCard />
@@ -540,20 +540,18 @@ function ConversationRow({
               </p>
             </>
           )}
-          <button
-            onClick={() => {
-              if (
-                confirm(
-                  `Trust the new key for @${username}? Do this only if you compared the safety number with them.`,
-                )
-              ) {
-                onAcceptKey();
-              }
-            }}
-            className="btn-ghost mt-3 rounded-md px-3 py-1.5 text-xs"
-          >
-            Accept new key
-          </button>
+          <ConfirmDialog
+            danger
+            title={`Trust the new key for @${username}?`}
+            description="Do this only if you compared the safety number with them over another channel and the two matched."
+            confirmLabel="Trust new key"
+            onConfirm={onAcceptKey}
+            trigger={
+              <button className="btn-ghost mt-3 rounded-md px-3 py-1.5 text-xs">
+                Accept new key
+              </button>
+            }
+          />
         </div>
       )}
 

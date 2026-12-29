@@ -10,6 +10,7 @@ import { MAX_IMAGE_BYTES, MAX_FILE_BYTES } from "@/lib/client/media";
 import { startWavRecording, type WavRecorder } from "@/lib/client/recorder";
 import { useProfile } from "@/lib/client/profile";
 import Avatar from "@/components/Avatar";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import type { Conversation } from "@/lib/protocol";
 
 const DISAPPEAR_OPTIONS = [
@@ -284,12 +285,9 @@ export default function ChatView({
     setSelected(new Set());
   }
 
-  function confirmDelete() {
-    if (selected.size === 0) return exitSelect();
-    if (confirm(`Delete ${selected.size} message(s) for everyone?`)) {
-      deleteMessages([...selected]);
-      exitSelect();
-    }
+  function deleteSelected() {
+    deleteMessages([...selected]);
+    exitSelect();
   }
 
   return (
@@ -307,13 +305,29 @@ export default function ChatView({
             <span className="flex-1 text-sm text-muted">
               {selected.size} selected
             </span>
-            <button
-              onClick={confirmDelete}
-              disabled={selected.size === 0}
-              className="rounded-lg bg-danger/15 px-3 py-1.5 text-xs font-semibold text-danger disabled:opacity-40"
-            >
-              Delete
-            </button>
+            <ConfirmDialog
+              danger
+              title={
+                selected.size === 1
+                  ? "Delete this message for everyone?"
+                  : `Delete ${selected.size} messages for everyone?`
+              }
+              description={
+                selected.size === 1
+                  ? "It is removed from both of your screens and from the server, with any photo, voice note or file in it. This cannot be undone."
+                  : "They are removed from both of your screens and from the server, with any photos, voice notes or files in them. This cannot be undone."
+              }
+              confirmLabel="Delete"
+              onConfirm={deleteSelected}
+              trigger={
+                <button
+                  disabled={selected.size === 0}
+                  className="rounded-lg bg-danger/15 px-3 py-1.5 text-xs font-semibold text-danger disabled:opacity-40"
+                >
+                  Delete
+                </button>
+              }
+            />
           </>
         ) : (
           <>
@@ -381,16 +395,18 @@ export default function ChatView({
             )}
           </span>
         </button>
-        <button
-          onClick={() => {
-            if (confirm("Delete the stored history for this conversation?")) {
-              clearHistory();
-            }
-          }}
-          className="text-xs text-faint hover:text-danger"
-        >
-          Clear history
-        </button>
+        <ConfirmDialog
+          danger
+          title="Clear this chat's history?"
+          description="Everything saved for this conversation is deleted from the server, with its photos, voice notes and files, and both screens are cleared. This cannot be undone."
+          confirmLabel="Clear history"
+          onConfirm={clearHistory}
+          trigger={
+            <button className="text-xs text-faint hover:text-danger">
+              Clear history
+            </button>
+          }
+        />
       </div>
 
       {/* Disappearing messages */}

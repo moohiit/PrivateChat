@@ -568,13 +568,18 @@ export function LobbyProvider({
         const { user } = (await res.json()) as { user: PresenceUser };
         if (user.userId === selfUserId)
           return { ok: false, error: "You can't message yourself." };
+        if (state.conversations.some((c) => c.peer.userId === user.userId))
+          return {
+            ok: false,
+            error: `You're already connected with @${user.username}. Open the chat below.`,
+          };
         sendRequest(user.userId);
         return { ok: true };
       } catch {
         return { ok: false, error: "Network error." };
       }
     },
-    [selfUserId, sendRequest],
+    [selfUserId, sendRequest, state.conversations],
   );
 
   const accept = useCallback(
