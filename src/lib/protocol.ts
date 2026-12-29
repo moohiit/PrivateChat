@@ -61,7 +61,13 @@ export type LobbyServerMessage =
   | { type: "presence:snapshot"; users: PresenceUser[] }
   | { type: "presence:online"; user: PresenceUser }
   | { type: "presence:offline"; userId: string }
-  | { type: "requests:snapshot"; incoming: PresenceUser[] }
+  | {
+      type: "requests:snapshot";
+      incoming: PresenceUser[];
+      // Ids the user has asked and who have not answered yet. Absent when the
+      // Worker predates this field.
+      outgoing?: string[];
+    }
   | { type: "conversations:snapshot"; conversations: ConversationSummary[] }
   | {
       type: "conversation:activity";

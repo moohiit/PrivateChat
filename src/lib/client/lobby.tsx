@@ -172,7 +172,13 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
         online: state.online.filter((u) => u.userId !== msg.userId),
       };
     case "requests:snapshot":
-      return { ...state, incoming: msg.incoming };
+      return {
+        ...state,
+        incoming: msg.incoming,
+        // The server's list of unanswered requests survives a reload; keep
+        // ours only when an older Worker does not send one.
+        sentTo: msg.outgoing ?? state.sentTo,
+      };
     case "conversations:snapshot": {
       const known = new Set(state.conversations.map((c) => c.conversationId));
       const added = msg.conversations

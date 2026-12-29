@@ -79,12 +79,12 @@ Open two different browsers (or one normal and one private window), create two a
 npm run lint
 npm run typecheck          # the app
 npm run party:typecheck    # the Worker
-npm test                   # standalone checks: crypto, key backup, preview rules, sign-in
+npm test                   # standalone checks: crypto, key backup, preview rules, request rules, sign-in
 npm run test:realtime      # needs `npm run party:dev` and the database from .env
 npm run test:api           # needs the Worker and the app; set APP_URL if not on :3000
 ```
 
-`npm test` runs without any server and is what CI runs, together with lint, both type checks and a production build ([.github/workflows/ci.yml](.github/workflows/ci.yml)). The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, saving, media, unread counts and previews, reactions, disappearing messages, edits and profiles.
+`npm test` runs without any server and is what CI runs, together with lint, both type checks and a production build ([.github/workflows/ci.yml](.github/workflows/ci.yml)). The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, saving, media, unread counts and previews, reactions, disappearing messages, edits and profiles. One more check needs a Worker restart in the middle and is run by hand: `scripts/request-restart-check.ts` shows that a chat request to someone offline is still there afterwards (the steps are at the top of the file).
 
 ## Deploying
 

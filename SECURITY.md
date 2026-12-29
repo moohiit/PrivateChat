@@ -43,7 +43,7 @@ The same two long-term keys are used for the life of a conversation, so there is
 | Reactions (which emoji, on which message, by whom) | no | yes | no |
 | Who talks to whom, when, how often, message sizes | partly (who requests a room ticket) | yes | no |
 | Who is online; typing and read receipts | no | yes | no |
-| Contact list and unread counts | no | yes | no |
+| Contact list, unread counts, unanswered chat requests | no | yes | no |
 | Username, display name, avatar, public key | yes | user ids and usernames | yes |
 | Passphrase | **yes, in transit at sign-up and sign-in; not stored** | no | only an Argon2id hash |
 | Private key | only the wrapped copy | no | only the wrapped copy |
@@ -64,7 +64,7 @@ A server that hands out public keys could hand out its own instead and sit in th
 
 Saving is off by default and is on only while both people in a conversation have switched it on.
 
-- **Saving off.** Messages are relayed and not written to storage by the Worker. For the conversation list the lobby keeps the time, sender, kind (text, photo, voice, file) and id of the last message, and no content. Unread counts and the contact list are kept either way.
+- **Saving off.** Messages are relayed and not written to storage by the Worker. For the conversation list the lobby keeps the time, sender, kind (text, photo, voice, file) and id of the last message, and no content. Unread counts and the contact list are kept either way. A chat request stays until it is answered, and a notice for someone who was offline stays until they next connect; both are dropped after 30 days.
 - **Saving on.** Message ciphertext is stored in the conversation's Durable Object, and the lobby also keeps the last message's ciphertext so the list can show a preview after the browser decrypts it. Only the newest 500 saved messages are kept: older ones can no longer be shown, so they are deleted, with their media, the next time either person opens the chat.
 - **Deleting.** A conversation belongs to both people equally: either one can delete any message in it for both, and either one can clear the chat. Deleting a message for everyone, or a disappearing message expiring, removes its stored ciphertext and its media object. Clearing a chat removes everything stored for it, including the media of stored messages. In each case the list preview is replaced by the previous stored message or removed. Switching saving off strips the ciphertext from the preview. Preview records written by earlier versions, which kept ciphertext for every conversation, are rewritten without it the next time they are read (when either person connects, or on the next activity in that conversation).
 - **Media.** Encrypted files have to be stored in R2 to be delivered, even with saving off. Those objects are removed when the message is deleted or expires, and otherwise by a 30-day lifecycle rule on the bucket (set up in [DEPLOY.md](DEPLOY.md)). Media sent with saving on is kept until deleted.

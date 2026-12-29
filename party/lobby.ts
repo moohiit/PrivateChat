@@ -20,12 +20,27 @@ import {
   toPublicPreview,
   type StoredPreview,
 } from "./preview";
+import {
+  decideSend,
+  isUserId,
+  liveEntries,
+  pushQueued,
+  toPresenceUser,
+  type QueuedNotice,
+  type SentRequest,
+  type StoredRequest,
+} from "./requests";
 
 /**
  * Presence lobby (bound as "Lobby" → /parties/lobby/main). A single shared room
  * that tracks who is online, routes chat requests, persists contacts, and (on
  * accept) derives a stable, unguessable conversation id. Presence is tailored
  * per recipient: you see a user if they are publicly visible OR your contact.
+ *
+ * Who is online lives in memory. Everything that has to outlast this object
+ * being evicted (contacts, unread counts, previews, unanswered requests and
+ * notices for people who were offline) lives in storage; the maps below are a
+ * cache of it.
  */
 
 type ConnState = { userId: string; username: string };
@@ -41,10 +56,12 @@ type Contact = {
 export class LobbyServer extends Server<Env> {
   /** userId -> online connections */
   private readonly online = new Map<string, OnlineEntry>();
-  /** targetUserId -> (fromUserId -> requester) : pending incoming requests */
-  private readonly pending = new Map<string, Map<string, PresenceUser>>();
-  /** userId -> queued messages to deliver on next connect (offline delivery) */
-  private readonly outbox = new Map<string, LobbyServerMessage[]>();
+  /** userId -> requests waiting for their answer (durable, see requests.ts) */
+  private readonly pending = new Map<string, StoredRequest[]>();
+  /** userId -> requests they sent that nobody answered yet (durable) */
+  private readonly sent = new Map<string, SentRequest[]>();
+  /** userId -> notices to deliver on their next connect (durable) */
+  private readonly outbox = new Map<string, QueuedNotice[]>();
   /** userId -> established conversations (durable, server-authoritative) */
   private readonly contacts = new Map<string, Contact[]>();
   private readonly contactsLoaded = new Set<string>();
@@ -77,6 +94,65 @@ export class LobbyServer extends Server<Env> {
       this.unreadLoaded.add(userId);
     }
     return this.unread.get(userId)!;
+  }
+
+  /**
+   * Read one of the per-user lists kept in storage (requests, notices). Each
+   * read drops entries past their expiry and rewrites the stored list when it
+   * dropped any, so nothing unanswered is kept for ever.
+   */
+  private async loadList<T extends { at: number }>(
+    cache: Map<string, T[]>,
+    prefix: string,
+    userId: string,
+  ): Promise<T[]> {
+    const raw =
+      cache.get(userId) ??
+      (await this.ctx.storage.get<unknown>(`${prefix}:${userId}`));
+    const { list, changed } = liveEntries<T>(raw, Date.now());
+    if (changed) await this.saveList(cache, prefix, userId, list);
+    else cache.set(userId, list);
+    return list;
+  }
+
+  private async saveList<T extends { at: number }>(
+    cache: Map<string, T[]>,
+    prefix: string,
+    userId: string,
+    list: T[],
+  ): Promise<void> {
+    cache.set(userId, list);
+    if (list.length) await this.ctx.storage.put(`${prefix}:${userId}`, list);
+    else await this.ctx.storage.delete(`${prefix}:${userId}`);
+  }
+
+  private loadPending(userId: string): Promise<StoredRequest[]> {
+    return this.loadList(this.pending, "pending", userId);
+  }
+
+  private loadSent(userId: string): Promise<SentRequest[]> {
+    return this.loadList(this.sent, "sent", userId);
+  }
+
+  private loadOutbox(userId: string): Promise<QueuedNotice[]> {
+    return this.loadList(this.outbox, "outbox", userId);
+  }
+
+  /** Forget the request `fromUserId` sent to `toUserId`, on both sides. */
+  private async removeRequest(
+    fromUserId: string,
+    toUserId: string,
+  ): Promise<void> {
+    const incoming = await this.loadPending(toUserId);
+    const keptIncoming = incoming.filter((r) => r.userId !== fromUserId);
+    if (keptIncoming.length !== incoming.length) {
+      await this.saveList(this.pending, "pending", toUserId, keptIncoming);
+    }
+    const sent = await this.loadSent(fromUserId);
+    const keptSent = sent.filter((r) => r.to !== toUserId);
+    if (keptSent.length !== sent.length) {
+      await this.saveList(this.sent, "sent", fromUserId, keptSent);
+    }
   }
 
   /**
@@ -253,7 +329,8 @@ export class LobbyServer extends Server<Env> {
     this.send(connection, { type: "visibility:state", on: entry.visible });
     this.send(connection, {
       type: "requests:snapshot",
-      incoming: [...(this.pending.get(userId)?.values() ?? [])],
+      incoming: (await this.loadPending(userId)).map(toPresenceUser),
+      outgoing: (await this.loadSent(userId)).map((r) => r.to),
     });
     const unread = await this.loadUnread(userId);
     const summaries: ConversationSummary[] = [];
@@ -272,10 +349,10 @@ export class LobbyServer extends Server<Env> {
       conversations: summaries,
     });
 
-    const queued = this.outbox.get(userId);
-    if (queued?.length) {
-      for (const msg of queued) this.send(connection, msg);
-      this.outbox.delete(userId);
+    const queued = await this.loadOutbox(userId);
+    if (queued.length) {
+      for (const notice of queued) this.send(connection, notice.msg);
+      await this.saveList(this.outbox, "outbox", userId, []);
     }
 
     if (wasOffline) {
@@ -322,7 +399,8 @@ export class LobbyServer extends Server<Env> {
     }
   }
 
-  private async handleVisibility(me: ConnState, on: boolean) {
+  private async handleVisibility(me: ConnState, requested: unknown) {
+    const on = requested === true;
     const entry = this.online.get(me.userId);
     await this.ctx.storage.put(`visible:${me.userId}`, on);
     if (!entry) return;
@@ -353,35 +431,56 @@ export class LobbyServer extends Server<Env> {
 
   /* --------------------------- request handlers -------------------------- */
 
-  private handleSend(me: ConnState, toUserId: string) {
-    if (!toUserId || toUserId === me.userId) {
+  private async handleSend(me: ConnState, toUserId: unknown) {
+    const from: PresenceUser = { userId: me.userId, username: me.username };
+    if (!isUserId(toUserId) || toUserId === me.userId) {
       return this.sendToUser(me.userId, {
         type: "error",
         message: "Invalid request target.",
       });
     }
-    const from: PresenceUser = { userId: me.userId, username: me.username };
 
-    const forTarget =
-      this.pending.get(toUserId) ?? new Map<string, PresenceUser>();
-    forTarget.set(me.userId, from);
-    this.pending.set(toUserId, forTarget);
+    const decision = decideSend({
+      from,
+      toUserId,
+      alreadyContact: await this.isContact(me.userId, toUserId),
+      theirIncoming: await this.loadPending(toUserId),
+      myIncoming: await this.loadPending(me.userId),
+      mySent: await this.loadSent(me.userId),
+      now: Date.now(),
+    });
 
-    if (this.online.has(toUserId)) {
-      this.sendToUser(toUserId, { type: "request:incoming", from });
+    switch (decision.action) {
+      case "refuse":
+        return this.sendToUser(me.userId, {
+          type: "error",
+          message: decision.message,
+        });
+      case "accept":
+        // They asked first; asking back means yes.
+        return this.handleAccept(me, toUserId);
+      case "store":
+        await this.saveList(this.pending, "pending", toUserId, decision.incoming);
+        await this.saveList(this.sent, "sent", me.userId, decision.sent);
+        this.sendToUser(toUserId, { type: "request:incoming", from });
+        break;
+      case "ack":
+        break;
     }
     this.sendToUser(me.userId, { type: "request:sent", toUserId });
   }
 
-  private async handleAccept(me: ConnState, fromUserId: string) {
-    const requester = this.pending.get(me.userId)?.get(fromUserId);
-    if (!requester) {
+  private async handleAccept(me: ConnState, fromUserId: unknown) {
+    const stored = isUserId(fromUserId)
+      ? (await this.loadPending(me.userId)).find((r) => r.userId === fromUserId)
+      : undefined;
+    if (!stored || !isUserId(fromUserId)) {
       return this.sendToUser(me.userId, {
         type: "error",
         message: "That request is no longer available.",
       });
     }
-    this.removePending(me.userId, fromUserId);
+    const requester = toPresenceUser(stored);
 
     const conversationId = await deriveConversationId(
       this.env.JWT_SECRET,
@@ -400,13 +499,18 @@ export class LobbyServer extends Server<Env> {
       peerUserId: meUser.userId,
       peerUsername: meUser.username,
     });
+    // Only now is the request answered. Remove it after the contact is saved,
+    // so a failure in between leaves a request that can be accepted again
+    // rather than neither. If each had asked the other, both requests go.
+    await this.removeRequest(fromUserId, me.userId);
+    await this.removeRequest(me.userId, fromUserId);
 
     this.sendToUser(me.userId, {
       type: "request:accepted",
       with: requester,
       conversationId,
     });
-    this.deliverOrQueue(fromUserId, {
+    await this.deliverOrQueue(fromUserId, {
       type: "request:accepted",
       with: meUser,
       conversationId,
@@ -419,10 +523,12 @@ export class LobbyServer extends Server<Env> {
     }
   }
 
-  private handleReject(me: ConnState, fromUserId: string) {
-    if (!this.pending.get(me.userId)?.has(fromUserId)) return;
-    this.removePending(me.userId, fromUserId);
-    this.deliverOrQueue(fromUserId, {
+  private async handleReject(me: ConnState, fromUserId: unknown) {
+    if (!isUserId(fromUserId)) return;
+    const waiting = await this.loadPending(me.userId);
+    if (!waiting.some((r) => r.userId === fromUserId)) return;
+    await this.removeRequest(fromUserId, me.userId);
+    await this.deliverOrQueue(fromUserId, {
       type: "request:rejected",
       byUserId: me.userId,
     });
@@ -470,12 +576,6 @@ export class LobbyServer extends Server<Env> {
 
   /* ------------------------------- helpers ------------------------------- */
 
-  private removePending(targetUserId: string, fromUserId: string) {
-    const map = this.pending.get(targetUserId);
-    map?.delete(fromUserId);
-    if (map && map.size === 0) this.pending.delete(targetUserId);
-  }
-
   private send(connection: Connection, msg: LobbyServerMessage) {
     connection.send(JSON.stringify(msg));
   }
@@ -489,14 +589,19 @@ export class LobbyServer extends Server<Env> {
     }
   }
 
-  private deliverOrQueue(userId: string, msg: LobbyServerMessage) {
+  /** Send now if they are connected; otherwise keep it for their next visit. */
+  private async deliverOrQueue(userId: string, msg: LobbyServerMessage) {
     if (this.online.has(userId)) {
       this.sendToUser(userId, msg);
-    } else {
-      const q = this.outbox.get(userId) ?? [];
-      q.push(msg);
-      this.outbox.set(userId, q);
+      return;
     }
+    const queue = await this.loadOutbox(userId);
+    await this.saveList(
+      this.outbox,
+      "outbox",
+      userId,
+      pushQueued(queue, msg, Date.now()),
+    );
   }
 }
 
