@@ -110,3 +110,14 @@ A custom look defined in [src/app/globals.css](src/app/globals.css): dark backgr
 ## License
 
 [MIT](LICENSE)
+
+## More projects
+
+- [AI Playground](https://github.com/moohiit/ai-playground): ten GenAI tools in one Next.js app, plus Splitzy, its AI expense tracker [on Google Play](https://play.google.com/store/apps/details?id=com.moohiit.expensetracker) · [live](https://aiplayground.mohitpatel.org)
+- [ShopEase](https://github.com/moohiit/e-com-shop): multi-vendor marketplace with one-click shopper, seller and admin demos · [live](https://shopease.mohitpatel.org)
+- [SastaGram](https://github.com/moohiit/sastagram): social app with stories, polls and real-time chat · [live](https://sastagram.mohitpatel.org)
+- [Portfolio](https://github.com/moohiit/portfolio): every project above with its build story · [mohitpatel.org](https://mohitpatel.org)
+
+## Author
+
+**Mohit Patel** · https://mohitpatel.org · GitHub [@moohiit](https://github.com/moohiit)
