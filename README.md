@@ -15,7 +15,8 @@ One-to-one chat where messages, photos, voice notes and files are encrypted in t
 - **Accounts by username.** You find someone by their exact username and send a request. A chat exists only after they accept; the server refuses to open a room for two people who have not connected.
 - **Encryption in the browser.** Each account has an ECDH P-256 key pair made by Web Crypto. Two people derive a shared AES-256-GCM key (ECDH, then HKDF salted with the conversation id). Message text and file bytes are encrypted with it before they leave the device.
 - **Keys you can check.** Each chat shows a 60-digit safety number, computed on your device from your own key and the key saved for your contact. The first key seen for a contact is pinned; if the server ever returns a different one, the chat is blocked with a warning until you accept it.
-- **Saved or not, per chat.** By default the server relays messages and keeps none of them. If both people switch saving on, the ciphertext is stored so history survives a reload.
+- **Saved or not, per chat.** By default the server keeps no history. A message the other person can't receive yet waits on the server as ciphertext and is deleted once their device confirms it arrived (or after 30 days). If both people switch saving on, the ciphertext is stored so history survives a reload.
+- **Delivery ticks.** One tick: sent. Two grey ticks: it reached the other person's device. Two blue ticks: they have seen it.
 - **A way back in.** Accounts have no email address, so there is no reset link. Instead, sign-up gives you a recovery code (also available later from the dashboard). With it, "Forgot your passphrase?" sets a new passphrase and keeps your key, contacts and saved history. You can also change the passphrase while signed in.
 - **Also:** photos, voice notes and files (encrypted, stored in R2), replies, reactions, edit, delete for everyone, disappearing messages, unread counts, profiles, restore on a new device from an encrypted key backup.
 
@@ -86,7 +87,7 @@ npm run test:realtime      # needs `npm run party:dev` and the database from .en
 npm run test:api           # needs the Worker and the app; set APP_URL if not on :3000
 ```
 
-`npm test` runs without any server and is what CI runs, together with lint, both type checks and a production build ([.github/workflows/ci.yml](.github/workflows/ci.yml)). The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, saving, media, unread counts and previews, reactions, disappearing messages, edits and profiles. One more check needs a Worker restart in the middle and is run by hand: `scripts/request-restart-check.ts` shows that a chat request to someone offline is still there afterwards (the steps are at the top of the file).
+`npm test` runs without any server and is what CI runs, together with lint, both type checks and a production build ([.github/workflows/ci.yml](.github/workflows/ci.yml)). The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, saving, media, unread counts and previews, reactions, disappearing messages, edits, delivery to someone who was offline, receipts and profiles. One more check needs a Worker restart in the middle and is run by hand: `scripts/request-restart-check.ts` shows that a chat request to someone offline is still there afterwards (the steps are at the top of the file).
 
 ## Deploying
 

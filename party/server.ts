@@ -12,6 +12,7 @@ import {
   DISAPPEAR_MIN_MS,
   type ChatClientMessage,
   type ChatServerMessage,
+  type ReceiptState,
   type StoredMessage,
 } from "../src/lib/protocol";
 import { buildPreview, type StoredPreview } from "./preview";
@@ -23,9 +24,15 @@ import { buildPreview, type StoredPreview } from "./preview";
  * relays messages + receipts + typing and reports peer room-presence.
  *
  * Persistence: each member sets a persist preference; new messages are stored
- * only while both agree (effective = AND). With saving off a message is relayed
- * and not written anywhere by this Worker: the room stores nothing and the
- * lobby keeps only its time, sender, kind and id for the conversation list.
+ * only while both agree (effective = AND). With saving off a message is relayed,
+ * and its ciphertext is also held in a delivery queue (pend:) until the
+ * recipient's device confirms it arrived, then deleted. So a message sent while
+ * the other person is away reaches them when they next open the chat. Queued
+ * messages are dropped after PENDING_LIMIT_MS or beyond MAX_PENDING. The lobby
+ * keeps only time, sender, kind and id for the conversation list.
+ *
+ * Receipts (rcpt:<id>) are kept for saved messages, so the history a member
+ * loads shows whether each of their messages was delivered or seen.
  *
  * What this room can read: message text and media bytes are ciphertext (it has
  * no keys). Sender, timing, message ids, media name/type/size and reactions are
@@ -44,7 +51,13 @@ const DISAPPEAR_KEY = "meta:disappear";
 const MSG_PREFIX = "msg:";
 const EXP_PREFIX = "exp:"; // exp:<paddedExpiresAt>:<id> -> ExpRecord
 const SEEN_PREFIX = "seen:"; // seen:<id> -> UnseenRecord (timer not started yet)
+const PEND_PREFIX = "pend:"; // pend:<paddedSentAt>:<id> -> StoredMessage awaiting delivery
+const RCPT_PREFIX = "rcpt:"; // rcpt:<id> -> ReceiptState (saved messages only)
 const MAX_HISTORY = 500;
+/** Most undelivered messages held for one conversation; older ones are dropped. */
+const MAX_PENDING = 500;
+/** An undelivered message is dropped this long after it was sent. */
+const PENDING_LIMIT_MS = DISAPPEAR_MAX_MS;
 /**
  * A disappearing message's timer starts when the recipient sees it. One that
  * is never seen is removed this long after it was sent, so unread messages
@@ -129,8 +142,16 @@ export class ConversationServer extends Server<Env> {
       effective: this.effectivePersist(),
     });
     this.send(connection, { type: "disappear:state", ttl: this.disappearTtl });
+    // Saved history, plus messages that were sent to this user while they
+    // were away and are still waiting to be delivered.
     const history = await this.loadHistory();
-    this.send(connection, { type: "history", messages: history });
+    const waiting = await this.loadPending(userId);
+    this.send(connection, {
+      type: "history",
+      messages: waiting.length
+        ? [...history, ...waiting].sort((a, b) => a.sentAt - b.sentAt)
+        : history,
+    });
 
     // Opening the conversation clears this user's unread badge in the lobby.
     await this.notifyLobbyClear(userId);
@@ -165,34 +186,40 @@ export class ConversationServer extends Server<Env> {
         // Disappearing: the message carries its timer, but the clock starts
         // only when the recipient has seen it (see the "receipt" case).
         const ttl = this.disappearTtl > 0 ? this.disappearTtl : undefined;
-
-        this.broadcastExcept(connection.id, {
-          type: "message:relay",
+        const stored: StoredMessage = {
           id: msg.id,
           from: me.userId,
           ciphertext: msg.ciphertext,
           iv: msg.iv,
           media: msg.media,
-          sentAt: msg.sentAt,
+          sentAt: typeof msg.sentAt === "number" ? msg.sentAt : Date.now(),
           ttl,
           replyTo: msg.replyTo,
-        });
+        };
 
-        let msgKey: string | undefined;
+        // Write before relaying, so a delivery receipt that comes straight
+        // back always finds the queued copy to remove.
+        let msgKey: string;
         if (this.effectivePersist()) {
-          const stored: StoredMessage = {
-            id: msg.id,
-            from: me.userId,
-            ciphertext: msg.ciphertext,
-            iv: msg.iv,
-            media: msg.media,
-            sentAt: msg.sentAt,
-            ttl,
-            replyTo: msg.replyTo,
-          };
           msgKey = this.msgKey(stored);
           await this.ctx.storage.put(msgKey, stored);
+        } else {
+          msgKey = this.pendKey(stored);
+          await this.ctx.storage.put(msgKey, stored);
+          await this.trimPending();
         }
+
+        this.broadcastExcept(connection.id, {
+          type: "message:relay",
+          id: stored.id,
+          from: me.userId,
+          ciphertext: stored.ciphertext,
+          iv: stored.iv,
+          media: stored.media,
+          sentAt: stored.sentAt,
+          ttl,
+          replyTo: stored.replyTo,
+        });
         if (ttl) {
           await this.awaitSeen({
             id: msg.id,
@@ -277,6 +304,11 @@ export class ConversationServer extends Server<Env> {
           id: msg.id,
           state: msg.state,
         });
+        // It reached the recipient: the queued copy is no longer needed.
+        await this.dropDelivered(msg.id, me.userId);
+        if (this.effectivePersist()) {
+          await this.saveReceipt(msg.id, msg.state, me.userId);
+        }
         // The recipient has seen it: a disappearing message's timer starts.
         if (msg.state === "read") await this.startTimer(msg.id, me.userId);
         return;
@@ -398,7 +430,13 @@ export class ConversationServer extends Server<Env> {
       const expiresAt = Number(k.slice(EXP_PREFIX.length, EXP_PREFIX.length + 16));
       if (expiresAt <= now) {
         ids.push(rec.id);
-        ops.push(this.ctx.storage.delete([k, `${SEEN_PREFIX}${rec.id}`]));
+        ops.push(
+          this.ctx.storage.delete([
+            k,
+            `${SEEN_PREFIX}${rec.id}`,
+            `${RCPT_PREFIX}${rec.id}`,
+          ]),
+        );
         if (rec.msgKey) ops.push(this.ctx.storage.delete(rec.msgKey));
         if (rec.mediaId) {
           ops.push(this.env.MEDIA.delete(this.mediaKey(rec.mediaId)));
@@ -429,6 +467,81 @@ export class ConversationServer extends Server<Env> {
     return `${MSG_PREFIX}${String(m.sentAt).padStart(16, "0")}:${m.id}`;
   }
 
+  private pendKey(m: StoredMessage): string {
+    return `${PEND_PREFIX}${String(m.sentAt).padStart(16, "0")}:${m.id}`;
+  }
+
+  /* ---------------------------- delivery queue --------------------------- */
+
+  /**
+   * Messages from the other member still waiting to reach `userId`. Queued
+   * messages past PENDING_LIMIT_MS are deleted here instead of delivered.
+   */
+  private async loadPending(userId: string): Promise<StoredMessage[]> {
+    const map = await this.ctx.storage.list<StoredMessage>({
+      prefix: PEND_PREFIX,
+    });
+    const cutoff = Date.now() - PENDING_LIMIT_MS;
+    const stale: [string, StoredMessage][] = [];
+    const out: StoredMessage[] = [];
+    for (const [k, m] of map) {
+      if (m.sentAt < cutoff) stale.push([k, m]);
+      else if (m.from !== userId) out.push(m);
+    }
+    if (stale.length) {
+      try {
+        await this.dropStored(stale);
+      } catch {
+        /* best-effort; tried again on the next open */
+      }
+    }
+    return out;
+  }
+
+  /** Keep the queue to MAX_PENDING messages by dropping the oldest. */
+  private async trimPending(): Promise<void> {
+    const map = await this.ctx.storage.list<StoredMessage>({
+      prefix: PEND_PREFIX,
+    });
+    const overflow = map.size - MAX_PENDING;
+    if (overflow <= 0) return;
+    // Keys sort by send time, so the first ones are the oldest.
+    await this.dropStored([...map.entries()].slice(0, overflow));
+  }
+
+  /**
+   * `receiverId` confirmed message `id` arrived. Delete its queued copy, unless
+   * the receipt came from the message's own author. Media stays: the
+   * recipient still has to download it, and the e/ lifecycle rule removes it.
+   */
+  private async dropDelivered(id: string, receiverId: string): Promise<void> {
+    const map = await this.ctx.storage.list<StoredMessage>({
+      prefix: PEND_PREFIX,
+    });
+    for (const [k, m] of map) {
+      if (m.id !== id) continue;
+      if (m.from !== receiverId) await this.ctx.storage.delete(k);
+      return;
+    }
+  }
+
+  /**
+   * Remember the furthest receipt for a saved message (delivered < read). Only
+   * the recipient's receipts count, not the author's own other tabs.
+   */
+  private async saveReceipt(
+    id: string,
+    state: ReceiptState,
+    receiverId: string,
+  ): Promise<void> {
+    const key = `${RCPT_PREFIX}${id}`;
+    const current = await this.ctx.storage.get<ReceiptState>(key);
+    if (current === "read" || current === state) return;
+    const found = await this.findStored(id);
+    if (!found || found[1].from === receiverId) return;
+    await this.ctx.storage.put(key, state);
+  }
+
   /**
    * The saved history a member gets when they open the chat: the newest
    * MAX_HISTORY messages. Anything older can never be shown again, so it is
@@ -447,17 +560,24 @@ export class ConversationServer extends Server<Env> {
         /* best-effort; the next open tries again */
       }
     }
-    return all.slice(-MAX_HISTORY).map(([, m]) => m);
+    const kept = all.slice(-MAX_HISTORY).map(([, m]) => m);
+    const receipts = await this.ctx.storage.list<ReceiptState>({
+      prefix: RCPT_PREFIX,
+    });
+    if (receipts.size === 0) return kept;
+    return kept.map((m) => {
+      const receipt = receipts.get(`${RCPT_PREFIX}${m.id}`);
+      return receipt ? { ...m, receipt } : m;
+    });
   }
 
   /** Delete stored messages and the media objects they point at. */
   private async dropStored(entries: [string, StoredMessage][]): Promise<void> {
     const ops: Promise<unknown>[] = [];
     // storage.delete takes at most 128 keys in one call.
-    for (let i = 0; i < entries.length; i += 128) {
-      ops.push(
-        this.ctx.storage.delete(entries.slice(i, i + 128).map(([k]) => k)),
-      );
+    const keys = entries.flatMap(([k, m]) => [k, `${RCPT_PREFIX}${m.id}`]);
+    for (let i = 0; i < keys.length; i += 128) {
+      ops.push(this.ctx.storage.delete(keys.slice(i, i + 128)));
     }
     for (const [, m] of entries) {
       if (m.media?.id) ops.push(this.env.MEDIA.delete(this.mediaKey(m.media.id)));
@@ -476,13 +596,25 @@ export class ConversationServer extends Server<Env> {
     iv: string,
     editedAt: number,
   ): Promise<StoredMessage | null> {
-    const map = await this.ctx.storage.list<StoredMessage>({ prefix: MSG_PREFIX });
-    for (const [k, m] of map) {
-      if (m.id !== id) continue;
+    const found = await this.findStored(id);
+    if (found) {
+      const [k, m] = found;
       if (m.from !== userId) return null; // not the author
       const updated: StoredMessage = { ...m, ciphertext, iv, editedAt };
       await this.ctx.storage.put(k, updated);
-      return updated;
+      // A queued copy is not history: the list preview must not change.
+      return k.startsWith(MSG_PREFIX) ? updated : null;
+    }
+    return null;
+  }
+
+  /** A saved or queued message by id, with its storage key. */
+  private async findStored(
+    id: string,
+  ): Promise<[string, StoredMessage] | null> {
+    for (const prefix of [MSG_PREFIX, PEND_PREFIX]) {
+      const map = await this.ctx.storage.list<StoredMessage>({ prefix });
+      for (const entry of map) if (entry[1].id === id) return entry;
     }
     return null;
   }
@@ -494,15 +626,13 @@ export class ConversationServer extends Server<Env> {
     emoji: string,
     op: "add" | "remove",
   ): Promise<void> {
-    const map = await this.ctx.storage.list<StoredMessage>({ prefix: MSG_PREFIX });
-    for (const [k, m] of map) {
-      if (m.id !== id) continue;
-      const reactions = { ...(m.reactions ?? {}) };
-      if (op === "remove") delete reactions[userId];
-      else reactions[userId] = emoji;
-      await this.ctx.storage.put(k, { ...m, reactions });
-      return;
-    }
+    const found = await this.findStored(id);
+    if (!found) return;
+    const [k, m] = found;
+    const reactions = { ...(m.reactions ?? {}) };
+    if (op === "remove") delete reactions[userId];
+    else reactions[userId] = emoji;
+    await this.ctx.storage.put(k, { ...m, reactions });
   }
 
   /** R2 key for a media id: `<scope>/<cid>/<id>` (scope from the id's first char). */
@@ -519,9 +649,16 @@ export class ConversationServer extends Server<Env> {
       ops.push(this.ctx.storage.delete(k));
       if (m.media?.id) ops.push(this.env.MEDIA.delete(this.mediaKey(m.media.id)));
     }
-    // Timers waiting for messages that no longer exist.
-    const unseen = await this.ctx.storage.list({ prefix: SEEN_PREFIX });
-    for (const k of unseen.keys()) ops.push(this.ctx.storage.delete(k));
+    // Queued copies, receipts and timers for messages that no longer exist.
+    const queued = await this.ctx.storage.list<StoredMessage>({ prefix: PEND_PREFIX });
+    for (const [k, m] of queued) {
+      ops.push(this.ctx.storage.delete(k));
+      if (m.media?.id) ops.push(this.env.MEDIA.delete(this.mediaKey(m.media.id)));
+    }
+    for (const prefix of [SEEN_PREFIX, RCPT_PREFIX]) {
+      const keys = await this.ctx.storage.list({ prefix });
+      for (const k of keys.keys()) ops.push(this.ctx.storage.delete(k));
+    }
     await Promise.all(ops);
   }
 
@@ -537,16 +674,22 @@ export class ConversationServer extends Server<Env> {
       if (it.mediaId) mediaKeys.add(this.mediaKey(it.mediaId));
     }
 
-    const map = await this.ctx.storage.list<StoredMessage>({ prefix: MSG_PREFIX });
     const ops: Promise<unknown>[] = [];
-    for (const [k, m] of map) {
-      if (ids.has(m.id)) {
-        ops.push(this.ctx.storage.delete(k));
-        if (m.media?.id) mediaKeys.add(this.mediaKey(m.media.id));
+    for (const prefix of [MSG_PREFIX, PEND_PREFIX]) {
+      const map = await this.ctx.storage.list<StoredMessage>({ prefix });
+      for (const [k, m] of map) {
+        if (ids.has(m.id)) {
+          ops.push(this.ctx.storage.delete(k));
+          if (m.media?.id) mediaKeys.add(this.mediaKey(m.media.id));
+        }
       }
     }
     for (const key of mediaKeys) ops.push(this.env.MEDIA.delete(key));
-    for (const id of ids) ops.push(this.ctx.storage.delete(`${SEEN_PREFIX}${id}`));
+    for (const id of ids) {
+      ops.push(
+        this.ctx.storage.delete([`${SEEN_PREFIX}${id}`, `${RCPT_PREFIX}${id}`]),
+      );
+    }
     await Promise.all(ops);
 
     this.broadcastAll({ type: "messages:deleted", ids: [...ids] });

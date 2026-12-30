@@ -25,6 +25,8 @@
   --secondary: #6ee7ff;
   --danger: #ff6b6b;
   --warn: #ffce5c;
+  /* "Seen" ticks, drawn on the lime bubble of your own messages */
+  --read: #0058e6;
 }
 
 @theme inline {
@@ -43,6 +45,7 @@
   --color-secondary: var(--secondary);
   --color-danger: var(--danger);
   --color-warn: var(--warn);
+  --color-read: var(--read);
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
