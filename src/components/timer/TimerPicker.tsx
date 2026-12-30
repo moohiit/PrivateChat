@@ -9,19 +9,23 @@ import {
   MAX_SECONDS,
   MIN_SECONDS,
   SCALES,
+  UNIT_ORDER,
   formatDial,
   formatDuration,
   fromTtl,
   readout,
   stepBy,
+  switchUnit,
   toTtl,
 } from "@/lib/duration";
 
 /**
  * The "Custom" disappearing timer: a button in the timer bar that opens a
  * circular dial. The dial is one continuous control from 5 seconds to 30 days:
- * it rolls from seconds into minutes, hours and days by itself as it turns, so
- * there is no unit to pick. The picker holds a single value, in seconds, and
+ * it rolls from seconds into minutes, hours and days by itself as it turns.
+ * The Sec/Min/Hours/Days buttons follow it (the highlight slides to the unit
+ * the dial is in) and also drive it: a button switches the dial to that unit,
+ * keeping the hand where it is. The picker holds a single value, in seconds, and
  * the number, unit and dial are all derived from it.
  *
  * Nothing is changed until Apply (crossing into another unit only changes the
@@ -181,6 +185,36 @@ export default function TimerPicker({
                 className="text-xs font-semibold uppercase tracking-[0.16em] text-accent"
               />
             </output>
+          </div>
+
+          {/* Unit buttons: show the dial's unit, and jump the dial to another */}
+          <div
+            role="radiogroup"
+            aria-label="Unit"
+            className="relative grid grid-cols-4 rounded-lg border border-border-soft bg-surface p-0.5"
+          >
+            <span
+              aria-hidden
+              className="absolute inset-y-0.5 left-0.5 w-[calc((100%-0.25rem)/4)] rounded-md bg-surface-strong shadow-[inset_0_0_0_1px_var(--border-strong)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+              style={{ transform: `translateX(${UNIT_ORDER.indexOf(unit) * 100}%)` }}
+            />
+            {UNIT_ORDER.map((u) => {
+              const on = unit === u;
+              return (
+                <button
+                  key={u}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => select(switchUnit(sel.seconds, u))}
+                  className={`relative rounded-md py-1 text-xs transition-colors duration-300 ${
+                    on ? "font-semibold text-foreground" : "text-muted hover:text-foreground"
+                  }`}
+                >
+                  {SCALES[u].label}
+                </button>
+              );
+            })}
           </div>
 
           {/* Dial, with step buttons as the non-drag alternative */}
