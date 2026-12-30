@@ -16,7 +16,7 @@ export const SITE_DESCRIPTION =
  * Absolute address of the site, needed to turn `/og.png` into a full URL.
  * Order: an explicit NEXT_PUBLIC_SITE_URL, then the production domain Vercel
  * reports for the project (follows a custom domain automatically), then the
- * current live address.
+ * live address, chat.mohitpatel.org.
  */
 function siteUrl(): URL {
   const explicit = process.env.NEXT_PUBLIC_SITE_URL;
@@ -24,7 +24,7 @@ function siteUrl(): URL {
   const candidates = [
     explicit,
     vercel ? `https://${vercel}` : undefined,
-    "https://private-chat-taupe.vercel.app",
+    "https://chat.mohitpatel.org",
   ];
   for (const c of candidates) {
     if (!c) continue;
@@ -34,7 +34,7 @@ function siteUrl(): URL {
       /* try the next one */
     }
   }
-  return new URL("https://private-chat-taupe.vercel.app");
+  return new URL("https://chat.mohitpatel.org");
 }
 
 export const SITE_URL = siteUrl();

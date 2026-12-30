@@ -2,9 +2,9 @@
 
 One-to-one chat where messages, photos, voice notes and files are encrypted in the browser before they are sent, so the servers relay and store content they cannot read.
 
-**Live:** https://private-chat-taupe.vercel.app
+**Live:** https://chat.mohitpatel.org
 
-**See how it works:** https://private-chat-taupe.vercel.app/demo runs Alice and Bob side by side in one tab with the app's real encryption code, next to a pane showing what the server receives. One button makes the server swap a public key so you can watch the safety numbers stop matching. No account and no network needed.
+**See how it works:** https://chat.mohitpatel.org/demo runs Alice and Bob side by side in one tab with the app's real encryption code, next to a pane showing what the server receives. One button makes the server swap a public key so you can watch the safety numbers stop matching. No account and no network needed.
 
 | The landing page | The demo: what each person reads and what the server gets | The demo: a swapped key is caught |
 |---|---|---|
