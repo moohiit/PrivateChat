@@ -1062,22 +1062,44 @@ function MediaBlock({
   );
 }
 
+const STATUS_LABEL: Record<MessageStatus, string> = {
+  sending: "sending",
+  sent: "sent",
+  delivered: "delivered",
+  read: "seen",
+  failed: "not sent",
+};
+
+/**
+ * One tick: sent. Two grey ticks: it reached the other person's device. Two
+ * blue ticks: they have seen it.
+ */
 function StatusTick({ status }: { status: MessageStatus }) {
-  const map: Record<MessageStatus, string> = {
-    sending: "·",
-    sent: "✓",
-    delivered: "✓✓",
-    read: "✓✓",
-    failed: "✕",
-  };
+  const label = STATUS_LABEL[status];
+  if (status === "sending" || status === "failed") {
+    return (
+      <span aria-label={label} title={label}>
+        {status === "sending" ? "·" : "✕"}
+      </span>
+    );
+  }
+  const double = status !== "sent";
   return (
-    <span
-      className={status === "read" ? "font-semibold" : ""}
-      aria-label={status}
-      title={status}
+    <svg
+      viewBox="0 0 18 12"
+      role="img"
+      aria-label={label}
+      className={`h-3 w-[1.1rem] shrink-0 ${status === "read" ? "text-read" : ""}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
     >
-      {map[status]}
-    </span>
+      <title>{label}</title>
+      <path d={double ? "M1 6.5 4.5 10 11 2.5" : "M4 6.5 7.5 10 14 2.5"} />
+      {double && <path d="M8.5 9.5 9 10 15.5 2.5" />}
+    </svg>
   );
 }
 

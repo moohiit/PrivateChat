@@ -246,15 +246,17 @@ export function useChat(
               text = "⚠️ could not decrypt message";
             }
           }
+          // My own message, sent from another tab or device of mine.
+          const mine = msg.from === selfUserId;
           setState((s) => {
             if (s.messages.some((m) => m.id === msg.id)) return s;
             const incoming: ChatMessage = {
               id: msg.id,
               from: msg.from,
-              mine: false,
+              mine,
               text,
               sentAt: msg.sentAt,
-              status: "read",
+              status: mine ? "sent" : "read",
               ttl: msg.ttl,
               expiresAt: msg.expiresAt,
               replyTo: msg.replyTo,
@@ -272,8 +274,10 @@ export function useChat(
           });
           if (msg.media) void hydrateImage(msg.id, msg.media);
           scheduleLocalExpiry(msg.id, msg.expiresAt);
-          send({ type: "receipt", id: msg.id, state: "delivered" });
-          markSeen(msg.id);
+          if (!mine) {
+            send({ type: "receipt", id: msg.id, state: "delivered" });
+            markSeen(msg.id);
+          }
           return;
         }
         case "message:expiry":
@@ -375,13 +379,15 @@ export function useChat(
                 text = "⚠️ could not decrypt message";
               }
             }
+            const mine = m.from === selfUserId;
             decrypted.push({
               id: m.id,
               from: m.from,
-              mine: m.from === selfUserId,
+              mine,
               text,
               sentAt: m.sentAt,
-              status: "read",
+              // My saved messages show how far the other person got.
+              status: mine ? (m.receipt ?? "sent") : "read",
               ttl: m.ttl,
               expiresAt: m.expiresAt,
               replyTo: m.replyTo,
@@ -396,9 +402,13 @@ export function useChat(
           for (const m of msg.messages) {
             if (m.media) void hydrateImage(m.id, m.media);
             scheduleLocalExpiry(m.id, m.expiresAt);
-            // A saved disappearing message from the peer that this person is
-            // seeing for the first time: its timer starts now.
-            if (m.from !== selfUserId && m.ttl && !m.expiresAt) markSeen(m.id);
+            if (m.from === selfUserId) continue;
+            // Messages from the peer that this person has not confirmed yet,
+            // including ones that waited on the server while they were away.
+            // Confirming delivery lets the server drop its queued copy; seeing
+            // one starts a disappearing message's timer.
+            if (!m.receipt) send({ type: "receipt", id: m.id, state: "delivered" });
+            if (m.receipt !== "read" || (m.ttl && !m.expiresAt)) markSeen(m.id);
           }
           return;
         }

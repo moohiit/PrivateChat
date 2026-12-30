@@ -153,6 +153,11 @@ export type StoredMessage = {
   replyTo?: string; // id of the message this one quotes
   reactions?: Record<string, string>; // userId -> emoji (one per user)
   editedAt?: number; // set when the text was edited
+  /**
+   * Sent with history only: how far the recipient got with this message.
+   * Absent = not confirmed yet (or the message is waiting to be delivered).
+   */
+  receipt?: ReceiptState;
 };
 
 /** Shortest and longest disappearing timer a conversation can use. */
