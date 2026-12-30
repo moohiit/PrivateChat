@@ -22,6 +22,7 @@ import {
   settle,
   stepAt,
   stepBy,
+  switchUnit,
   toTtl,
 } from "../src/lib/duration";
 
@@ -133,6 +134,16 @@ check("pressing the knob at 30 days (12 o'clock) keeps 30 days",
 check("pressing at 12 o'clock on a lap's start keeps its first value (1 h)",
   [358, 0, 2].every((a) => stepAt(positionForPress(3600, a)) === 3600));
 check("pressing at 12 o'clock at 59 s keeps 59 s", stepAt(positionForPress(59, 1)) === 59);
+
+// --- unit buttons ------------------------------------------------------------
+check("unit button keeps the hand: 15 min (quarter turn) -> 6 HOUR", switchUnit(900, "hours") === 6 * 3600);
+check("unit button: 30 SEC -> 30 MIN -> 12 HOUR -> 15 DAY",
+  switchUnit(30, "minutes") === 1800 && switchUnit(1800, "hours") === 12 * 3600 && switchUnit(12 * 3600, "days") === 15 * 86_400);
+check("unit button clamps to the unit's range (59 min -> 23 h, 1 day -> 5 s)",
+  switchUnit(59 * 60, "hours") === 23 * 3600 && switchUnit(86_400, "seconds") === 5);
+check("unit button on the unit already showing changes nothing", switchUnit(900, "minutes") === 900);
+check("every unit button result is a value on the ladder",
+  STEPS.every((v) => (["seconds", "minutes", "hours", "days"] as const).every((u) => STEPS.includes(switchUnit(v, u)))));
 
 // --- saved timers and labels ------------------------------------------------
 check("off opens on the seconds lap (30 s)", fromTtl(0) === 30);
