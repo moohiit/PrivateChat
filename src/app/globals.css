@@ -220,6 +220,31 @@ body {
 .dialog-content[data-state="open"] { animation: dialog-pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
 .dialog-content[data-state="closed"] { animation: dialog-fade-out 0.14s ease-in; }
 
+/* Timer picker: grows out of its button (Radix sets the origin), rising a
+   little toward the side it opens on; closing plays it back. */
+@keyframes timer-pop-in {
+  from { opacity: 0; transform: translateY(var(--timer-pop-dy, 6px)) scale(0.94); }
+}
+@keyframes timer-pop-out {
+  to { opacity: 0; transform: translateY(var(--timer-pop-dy, 6px)) scale(0.94); }
+}
+.timer-pop { transform-origin: var(--radix-popover-content-transform-origin); }
+.timer-pop[data-side="bottom"] { --timer-pop-dy: -6px; }
+.timer-pop[data-state="open"] { animation: timer-pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.timer-pop[data-state="closed"] { animation: timer-pop-out 0.15s ease-in forwards; }
+@keyframes timer-dial-in {
+  from { opacity: 0; transform: rotate(-14deg) scale(0.96); }
+}
+.timer-dial-in {
+  transform-origin: center;
+  animation: timer-dial-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.04s both;
+}
+/* The dial is round, so is its keyboard focus ring. */
+.timer-dial-focus:focus-visible {
+  border-radius: 9999px;
+  outline-offset: 3px;
+}
+
 /* Live status dot. */
 .dot {
   box-shadow: 0 0 0 3px rgba(182, 255, 60, 0.18);

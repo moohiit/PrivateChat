@@ -11,9 +11,8 @@ import { startWavRecording, type WavRecorder } from "@/lib/client/recorder";
 import { useProfile } from "@/lib/client/profile";
 import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
-import DisappearTimerDialog, {
-  formatDuration,
-} from "@/components/DisappearTimerDialog";
+import TimerPicker from "@/components/timer/TimerPicker";
+import { formatDuration } from "@/lib/duration";
 import type { Conversation } from "@/lib/protocol";
 
 const DISAPPEAR_OPTIONS = [
@@ -435,26 +434,15 @@ export default function ChatView({
               {opt.label}
             </button>
           ))}
-          <DisappearTimerDialog
+          <TimerPicker
             current={disappearTtl}
-            onSave={setDisappear}
-            trigger={(() => {
-              const custom =
-                disappearTtl > 0 &&
-                !DISAPPEAR_OPTIONS.some((o) => o.ttl === disappearTtl);
-              return (
-                <button
-                  disabled={!keyReady || !connected}
-                  aria-pressed={custom}
-                  title="Set your own timer"
-                  className={`rounded-md px-2 py-1 text-xs disabled:opacity-40 ${
-                    custom ? "bg-accent font-semibold text-accent-ink" : "btn-ghost"
-                  }`}
-                >
-                  {custom ? formatDuration(disappearTtl) : "Custom"}
-                </button>
-              );
-            })()}
+            active={
+              disappearTtl > 0 &&
+              !DISAPPEAR_OPTIONS.some((o) => o.ttl === disappearTtl)
+            }
+            disabled={!keyReady || !connected}
+            connected={connected}
+            onApply={setDisappear}
           />
         </div>
       </div>
