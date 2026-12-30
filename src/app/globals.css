@@ -241,6 +241,30 @@ body {
   transform-origin: center;
   animation: timer-dial-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.04s both;
 }
+/* Readout roll (Roll.tsx): the old text slides out one way and is gone
+   quickly; the new one follows a beat later from the other side and settles,
+   so the two never sit on top of each other. */
+.timer-roll { display: inline-grid; }
+.timer-roll > * { grid-area: 1 / 1; }
+@keyframes timer-roll-in { from { opacity: 0; transform: translateY(var(--roll-from, 0.45em)); } }
+@keyframes timer-roll-out { to { opacity: 0; transform: translateY(var(--roll-to, -0.45em)); } }
+.timer-roll-in { animation: timer-roll-in var(--roll-ms, 220ms) cubic-bezier(0.22, 1, 0.36, 1) calc(var(--roll-ms, 220ms) * 0.25) both; }
+.timer-roll-out { animation: timer-roll-out calc(var(--roll-ms, 220ms) * 0.55) cubic-bezier(0.4, 0, 1, 1) forwards; }
+.timer-roll-in.is-down { --roll-from: -0.45em; }
+.timer-roll-out.is-down { --roll-to: 0.45em; }
+/* Dial scale change: the old unit's numbers turn on and fade out fast, the
+   new ones turn in just after them, in the direction the dial is going. */
+.timer-scale { transform-box: view-box; transform-origin: 50% 50%; }
+@keyframes timer-scale-in { from { opacity: 0; transform: rotate(var(--scale-turn-in)) scale(0.94); } }
+@keyframes timer-scale-out { to { opacity: 0; transform: rotate(var(--scale-turn-out)) scale(1.05); } }
+.timer-scale[data-dir="1"] { --scale-turn-in: -14deg; --scale-turn-out: 14deg; }
+.timer-scale[data-dir="-1"] { --scale-turn-in: 14deg; --scale-turn-out: -14deg; }
+.timer-scale-in { animation: timer-scale-in 0.26s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both; }
+.timer-scale-out { animation: timer-scale-out 0.13s ease-in forwards; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .timer-roll-in, .timer-scale-in { animation: none; }
+  .timer-roll-out, .timer-scale-out { display: none; }
+}
 /* The dial is round, so is its keyboard focus ring. */
 .timer-dial-focus:focus-visible {
   border-radius: 9999px;
