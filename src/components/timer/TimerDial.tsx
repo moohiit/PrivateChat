@@ -218,7 +218,7 @@ export default function TimerDial({
       aria-valuenow={dial.value}
       aria-valuetext={formatDial(dial)}
       onKeyDown={onKeyDown}
-      className="timer-dial-focus mx-auto aspect-square w-[min(13.25rem,64vw)] rounded-full"
+      className="timer-dial-focus mx-auto aspect-square w-[min(100%,13.25rem,64vw,36vh)] rounded-full"
     >
       <svg
         ref={svgRef}
