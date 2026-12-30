@@ -1,37 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
-  LobbyProvider,
   useLobby,
   type ConnStatus,
   type ConvActivity,
 } from "@/lib/client/lobby";
-import ChatView from "@/components/ChatView";
 import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import SecurityCard, { useRecoveryStatus } from "@/components/SecurityCard";
 import { useProfile } from "@/lib/client/profile";
+import { openChat } from "@/lib/client/chat-route";
 import type { Conversation, PreviewKind } from "@/lib/protocol";
 
-export default function Dashboard({
-  selfUserId,
-  selfUsername,
-}: {
-  selfUserId: string;
-  selfUsername: string;
-}) {
-  return (
-    <LobbyProvider selfUserId={selfUserId}>
-      <DashboardInner selfUsername={selfUsername} />
-    </LobbyProvider>
-  );
-}
-
-function DashboardInner({ selfUsername }: { selfUsername: string }) {
-  const { status, error, clearError, conversations, selfUserId } = useLobby();
-  const [openId, setOpenId] = useState<string | null>(null);
+/** The home page for a signed-in user. Needs the LobbyProvider above it. */
+export default function Dashboard({ selfUsername }: { selfUsername: string }) {
+  const { status, error, clearError, selfUserId } = useLobby();
+  const router = useRouter();
+  // Each conversation opens on its own page.
+  const open = (c: Conversation) => openChat(router, c.conversationId);
   const recovery = useRecoveryStatus();
   const security = (
     <SecurityCard
@@ -51,17 +40,6 @@ function DashboardInner({ selfUsername }: { selfUsername: string }) {
     clearError();
   }, [error, clearError]);
 
-  const active = conversations.find((c) => c.conversationId === openId) ?? null;
-  if (active) {
-    return (
-      <ChatView
-        conversation={active}
-        selfUserId={selfUserId}
-        onBack={() => setOpenId(null)}
-      />
-    );
-  }
-
   return (
     <div className="flex w-full flex-col gap-4">
       <div className="flex items-center justify-between">
@@ -76,9 +54,9 @@ function DashboardInner({ selfUsername }: { selfUsername: string }) {
       <NewChatCard />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <RequestsCard />
-        <OnlineCard onOpen={(c) => setOpenId(c.conversationId)} />
+        <OnlineCard onOpen={open} />
       </div>
-      <ConversationsCard onOpen={(c) => setOpenId(c.conversationId)} />
+      <ConversationsCard onOpen={open} />
       {!missingRecovery && security}
     </div>
   );

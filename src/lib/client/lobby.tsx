@@ -84,6 +84,8 @@ type LobbyState = {
   incoming: PresenceUser[];
   sentTo: string[];
   conversations: Conversation[];
+  /** True once the server's conversation list has arrived. */
+  synced: boolean;
   activity: Record<string, ConvActivity>;
   visible: boolean;
   error: string | null;
@@ -112,6 +114,7 @@ const INITIAL: LobbyState = {
   incoming: [],
   sentTo: [],
   conversations: [],
+  synced: false,
   activity: {},
   visible: false,
   error: null,
@@ -200,6 +203,7 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
         conversations: added.length
           ? [...state.conversations, ...added]
           : state.conversations,
+        synced: true,
         activity,
       };
     }
