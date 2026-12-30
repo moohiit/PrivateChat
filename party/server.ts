@@ -12,6 +12,8 @@ import {
   DISAPPEAR_MIN_MS,
   type ChatClientMessage,
   type ChatServerMessage,
+  type MediaRef,
+  type ModeState,
   type StoredMessage,
 } from "../src/lib/protocol";
 import { buildPreview, type StoredPreview } from "./preview";
@@ -22,10 +24,14 @@ import { buildPreview, type StoredPreview } from "./preview";
  * two members may join (the signed ticket's `cid` must equal this.name). It
  * relays messages + receipts + typing and reports peer room-presence.
  *
- * Persistence: each member sets a persist preference; new messages are stored
- * only while both agree (effective = AND). With saving off a message is relayed
- * and not written anywhere by this Worker: the room stores nothing and the
- * lobby keeps only its time, sender, kind and id for the conversation list.
+ * Modes (see ChatMode in src/lib/protocol.ts): in Normal every message is
+ * stored as ciphertext so the history survives reloads, like WhatsApp; new
+ * conversations start there. In Secure a message is relayed and not written
+ * anywhere by this Worker: the room stores nothing and the lobby keeps only
+ * its time, sender, kind and id for the conversation list. Either member can
+ * switch to Secure at once (clearing the saved history or keeping it); going
+ * back to Normal needs the other member to accept a request, and the lobby
+ * shows that request in their conversation list.
  *
  * What this room can read: message text and media bytes are ciphertext (it has
  * no keys). Sender, timing, message ids, media name/type/size and reactions are
@@ -38,7 +44,8 @@ type ConnState = { userId: string; username: string; peerId: string };
 // Max base64 ciphertext length (~96 KB). Guards against oversized frames.
 const MAX_CIPHERTEXT = 131_072;
 
-const PREFS_KEY = "meta:prefs";
+const PREFS_KEY = "meta:prefs"; // legacy per-member save switches (before modes)
+const MODE_KEY = "meta:mode";
 const MEMBERS_KEY = "meta:members";
 const DISAPPEAR_KEY = "meta:disappear";
 const MSG_PREFIX = "msg:";
@@ -65,8 +72,10 @@ export class ConversationServer extends Server<Env> {
   /** userId -> connection ids (one user may have multiple tabs/devices) */
   private readonly members = new Map<string, Set<string>>();
 
-  /** persist preference per userId (durable, mirrored from storage) */
+  /** legacy persist preference per userId, read once to choose the mode */
   private prefs: Record<string, boolean> = {};
+  /** Normal / Secure, a pending request to save, a recent decline (durable) */
+  private modeState: ModeState = { mode: "normal" };
   /** the two member userIds (durable) */
   private pair: string[] = [];
   /** disappearing-messages TTL in ms (0 = off), shared by the conversation */
@@ -80,6 +89,25 @@ export class ConversationServer extends Server<Env> {
     this.pair = (await this.ctx.storage.get<string[]>(MEMBERS_KEY)) ?? [];
     this.disappearTtl =
       (await this.ctx.storage.get<number>(DISAPPEAR_KEY)) ?? 0;
+    const stored = await this.ctx.storage.get<ModeState>(MODE_KEY);
+    if (stored) {
+      this.modeState = stored;
+    } else if (this.pair.length === 2) {
+      // A conversation from before modes keeps what its members had chosen:
+      // saving on for both = Normal; otherwise Secure, and a member who had
+      // switched saving on is shown as asking the other to save.
+      const on = this.pair.filter((id) => this.prefs[id] === true);
+      this.modeState =
+        on.length === 2
+          ? { mode: "normal" }
+          : on.length === 1
+            ? { mode: "secure", request: { from: on[0]!, at: Date.now() } }
+            : { mode: "secure" };
+      await this.ctx.storage.put(MODE_KEY, this.modeState);
+    } else {
+      // A brand-new conversation starts in Normal.
+      this.modeState = { mode: "normal" };
+    }
     this.loaded = true;
   }
 
@@ -108,6 +136,7 @@ export class ConversationServer extends Server<Env> {
     if (this.pair.length < 2 && peerId) {
       this.pair = [userId, peerId].sort();
       await this.ctx.storage.put(MEMBERS_KEY, this.pair);
+      await this.ctx.storage.put(MODE_KEY, this.modeState);
     }
 
     const firstConnForUser = (this.members.get(userId)?.size ?? 0) === 0;
@@ -123,11 +152,8 @@ export class ConversationServer extends Server<Env> {
       this.toPeer(userId, { type: "peer:presence", online: true });
     }
 
-    this.send(connection, {
-      type: "persist:state",
-      mine: this.prefs[userId] === true,
-      effective: this.effectivePersist(),
-    });
+    this.send(connection, { type: "mode:state", ...this.modeState });
+    this.send(connection, this.legacyPersistState(userId));
     this.send(connection, { type: "disappear:state", ttl: this.disappearTtl });
     const history = await this.loadHistory();
     this.send(connection, { type: "history", messages: history });
@@ -157,8 +183,12 @@ export class ConversationServer extends Server<Env> {
       case "message:send": {
         // A message must carry text and/or an image; bound the text size.
         const hasText = typeof msg.ciphertext === "string" && msg.ciphertext.length > 0;
-        const hasMedia = !!msg.media && typeof msg.media.id === "string";
+        const media = cleanMediaRef(msg.media);
+        if (media === null) return; // malformed media reference
+        msg.media = media;
+        const hasMedia = !!media;
         if (!hasText && !hasMedia) return;
+        if (typeof msg.id !== "string" || msg.id.length > 64) return;
         if (hasText && (msg.ciphertext!.length > MAX_CIPHERTEXT || typeof msg.iv !== "string")) {
           return;
         }
@@ -286,18 +316,36 @@ export class ConversationServer extends Server<Env> {
           on: msg.on,
         });
         return;
-      case "persist:set": {
-        const wasSaving = this.effectivePersist();
-        this.prefs[me.userId] = msg.on === true;
-        await this.ctx.storage.put(PREFS_KEY, this.prefs);
-        this.broadcastPersistState();
-        // Saving just went off: the lobby must not keep the last message's
-        // ciphertext for a conversation that is no longer saving.
-        if (wasSaving && !this.effectivePersist()) {
-          await this.dropLobbyPreviewContent();
+      case "mode:request":
+        await this.requestNormal(me.userId);
+        return;
+      case "mode:cancel":
+        if (this.modeState.request?.from === me.userId) {
+          await this.setMode({ mode: this.modeState.mode });
         }
         return;
-      }
+      case "mode:respond":
+        await this.respondToRequest(me.userId, msg.accept === true);
+        return;
+      case "mode:secure":
+        await this.goSecure(msg.clear === true);
+        return;
+      case "mode:dismiss":
+        if (this.modeState.declined && this.modeState.request === undefined) {
+          await this.setMode({ mode: this.modeState.mode });
+        }
+        return;
+      case "persist:set":
+        // Clients from before modes: "on" asks to save (or accepts the other
+        // person's request); "off" stops saving and keeps the history.
+        if (msg.on === true) {
+          await this.requestNormal(me.userId);
+        } else if (this.modeState.mode === "normal") {
+          await this.goSecure(false);
+        } else if (this.modeState.request?.from === me.userId) {
+          await this.setMode({ mode: "secure" });
+        }
+        return;
       case "disappear:set": {
         // Either member may set the conversation's disappearing timer: off
         // (0), a preset, or a custom value, kept within 5 seconds..30 days.
@@ -420,9 +468,99 @@ export class ConversationServer extends Server<Env> {
   /* ----------------------------- persistence ----------------------------- */
 
   private effectivePersist(): boolean {
-    return (
-      this.pair.length === 2 && this.pair.every((id) => this.prefs[id] === true)
-    );
+    return this.modeState.mode === "normal";
+  }
+
+  /**
+   * RPC (an account in this conversation was deleted): remove every stored
+   * message, timer and media object, and close the open connections.
+   */
+  async purge(): Promise<void> {
+    for (const conn of this.getConnections()) conn.close(4004, "conversation removed");
+    for (const scope of ["p", "e"]) {
+      let cursor: string | undefined;
+      do {
+        const page = await this.env.MEDIA.list({ prefix: `${scope}/${this.name}/`, cursor });
+        if (page.objects.length) await this.env.MEDIA.delete(page.objects.map((o) => o.key));
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+    }
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.members.clear();
+    this.prefs = {};
+    this.pair = [];
+    this.modeState = { mode: "normal" };
+    this.disappearTtl = 0;
+    this.loaded = false;
+  }
+
+  /** RPC (one member blocked the other): close the open connections. */
+  async endSessions(): Promise<void> {
+    for (const conn of this.getConnections()) conn.close(4003, "unavailable");
+  }
+
+  /** RPC (media upload): should new media in this conversation be kept? */
+  async isSaving(): Promise<boolean> {
+    await this.ensureLoaded();
+    return this.effectivePersist();
+  }
+
+  /* -------------------------------- modes -------------------------------- */
+
+  private async setMode(next: ModeState): Promise<void> {
+    const before = this.modeState;
+    this.modeState = next;
+    await this.ctx.storage.put(MODE_KEY, next);
+    this.broadcastAll({ type: "mode:state", ...next });
+    this.broadcastLegacyPersistState();
+    // Keep the conversation list's "wants to save" signal in step.
+    if (before.request?.from !== next.request?.from) {
+      await this.notifyLobbySaveRequest(next.request?.from ?? null);
+    }
+  }
+
+  /** Ask to switch a Secure chat to Normal; if the other person asked already, that's a yes. */
+  private async requestNormal(userId: string): Promise<void> {
+    const { mode, request } = this.modeState;
+    if (mode === "normal") return;
+    if (request && request.from !== userId) {
+      await this.setMode({ mode: "normal" });
+      return;
+    }
+    await this.setMode({ mode: "secure", request: { from: userId, at: Date.now() } });
+  }
+
+  private async respondToRequest(userId: string, accept: boolean): Promise<void> {
+    const { mode, request } = this.modeState;
+    if (mode !== "secure" || !request || request.from === userId) return;
+    if (accept) await this.setMode({ mode: "normal" });
+    else await this.setMode({ mode: "secure", declined: { by: userId, at: Date.now() } });
+  }
+
+  /** Switch to Secure now: nothing new is stored; the saved history is cleared or kept. */
+  private async goSecure(clear: boolean): Promise<void> {
+    if (this.modeState.mode !== "normal") return;
+    await this.setMode({ mode: "secure" });
+    if (clear) {
+      await this.clearHistory();
+      this.broadcastAll({ type: "history:cleared" });
+      await this.syncLobbyPreview("all");
+    } else {
+      // The lobby must not keep the last message's ciphertext for a
+      // conversation that no longer saves.
+      await this.dropLobbyPreviewContent();
+    }
+  }
+
+  /** The pre-modes "persist:state" for one member (old clients only understand this). */
+  private legacyPersistState(userId: string): ChatServerMessage {
+    const effective = this.effectivePersist();
+    return {
+      type: "persist:state",
+      mine: effective || this.modeState.request?.from === userId,
+      effective,
+    };
   }
 
   private msgKey(m: StoredMessage): string {
@@ -634,16 +772,21 @@ export class ConversationServer extends Server<Env> {
     }
   }
 
-  private broadcastPersistState() {
-    const effective = this.effectivePersist();
+  private broadcastLegacyPersistState() {
     for (const [userId, conns] of this.members) {
-      const mine = this.prefs[userId] === true;
-      const data = JSON.stringify({
-        type: "persist:state",
-        mine,
-        effective,
-      } satisfies ChatServerMessage);
+      const data = JSON.stringify(this.legacyPersistState(userId));
       for (const connId of conns) this.getConnection(connId)?.send(data);
+    }
+  }
+
+  /** Tell the lobby who (if anyone) is asking to save, so both lists can show it. */
+  private async notifyLobbySaveRequest(fromUserId: string | null): Promise<void> {
+    if (this.pair.length < 2) return;
+    try {
+      const lobby = await getServerByName(this.env.Lobby, "main");
+      await lobby.setSaveRequest(this.name, this.pair, fromUserId);
+    } catch {
+      /* best-effort; the room shows the request when the chat is opened */
     }
   }
 
@@ -686,4 +829,40 @@ export class ConversationServer extends Server<Env> {
     const exclude = [...(this.members.get(selfUserId) ?? [])];
     super.broadcast(JSON.stringify(msg), exclude);
   }
+}
+
+/**
+ * Keep only the media fields the app uses, with sane bounds, so a client
+ * cannot store arbitrary or oversized data in a message. Returns undefined for
+ * no media and null for a reference that is not acceptable.
+ */
+export function cleanMediaRef(m: unknown): MediaRef | undefined | null {
+  if (m === undefined || m === null) return undefined;
+  if (typeof m !== "object") return null;
+  const r = m as Record<string, unknown>;
+  const str = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max;
+  const num = (v: unknown, max: number) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max;
+  if (typeof r.id !== "string" || !/^[pe][0-9a-f]{32}$/.test(r.id)) return null;
+  if (!str(r.iv, 64) || !str(r.mime, 100) || !num(r.size, 64 * 1024 * 1024)) return null;
+  const kind = r.kind === undefined ? undefined : r.kind;
+  if (kind !== undefined && kind !== "image" && kind !== "audio" && kind !== "file") return null;
+  const out: MediaRef = { id: r.id, iv: r.iv as string, mime: r.mime as string, size: r.size as number };
+  if (kind) out.kind = kind;
+  if (r.width !== undefined) {
+    if (!num(r.width, 20000)) return null;
+    out.width = r.width as number;
+  }
+  if (r.height !== undefined) {
+    if (!num(r.height, 20000)) return null;
+    out.height = r.height as number;
+  }
+  if (r.duration !== undefined) {
+    if (!num(r.duration, 24 * 3600)) return null;
+    out.duration = r.duration as number;
+  }
+  if (r.name !== undefined) {
+    if (!str(r.name, 255)) return null;
+    out.name = r.name as string;
+  }
+  return out;
 }

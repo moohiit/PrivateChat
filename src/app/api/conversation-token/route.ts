@@ -38,6 +38,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid peer" }, { status: 400 });
   }
 
+  // The session's account must still exist (it may have been deleted).
+  if (!(await getUserById(session.userId))) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
   // Peer must be a real user.
   if (!(await getUserById(peerUserId))) {
     return NextResponse.json({ error: "peer not found" }, { status: 404 });

@@ -15,13 +15,16 @@ One-to-one chat where messages, photos, voice notes and files are encrypted in t
 - **Accounts by username.** You find someone by their exact username and send a request. A chat exists only after they accept; the server refuses to open a room for two people who have not connected.
 - **Encryption in the browser.** Each account has an ECDH P-256 key pair made by Web Crypto. Two people derive a shared AES-256-GCM key (ECDH, then HKDF salted with the conversation id). Message text and file bytes are encrypted with it before they leave the device.
 - **Keys you can check.** Each chat shows a 60-digit safety number, computed on your device from your own key and the key saved for your contact. The first key seen for a contact is pinned; if the server ever returns a different one, the chat is blocked with a warning until you accept it.
-- **Saved or not, per chat.** By default the server relays messages and keeps none of them. If both people switch saving on, the ciphertext is stored so history survives a reload.
+- **Two modes per chat.** New chats start in **Normal**: like WhatsApp, every message is stored as ciphertext, so the history survives a reload and a new device. **Secure** keeps nothing: messages are relayed and not stored. Either person can switch a chat to Secure at once and chooses whether the saved history is cleared for both or kept. Going back to Normal needs the other person: "Save history" sends them a request, which shows in their conversation list and as a banner in the chat with Accept and Decline.
+- **Your passphrase stays on your device.** The browser derives a separate login secret from it (PBKDF2, salted with the username) and sends only that; the key that locks your private key comes from the passphrase by a different route, so the server cannot open your key backup. Accounts made before this send their passphrase once more at their next sign-in and are upgraded.
 - **A way back in.** Accounts have no email address, so there is no reset link. Instead, sign-up gives you a recovery code (also available later from the dashboard). With it, "Forgot your passphrase?" sets a new passphrase and keeps your key, contacts and saved history. You can also change the passphrase while signed in.
+- **Block and delete.** Blocking someone hides you from each other, stops their requests and closes the chat until you unblock them; they are not told. Deleting your account removes it, your key backup and recovery copy, and every chat you are in with what is stored for it; the people you talked to see that the chat was removed.
+- **Each chat has its own page** (`/chat/<id>`), so a reload or a shared tab opens it again.
 - **Also:** photos, voice notes and files (encrypted, stored in R2), replies, reactions, edit, delete for everyone, disappearing messages, unread counts, profiles, restore on a new device from an encrypted key backup.
 
 ## What the server can and cannot see
 
-The server cannot read message text or the contents of files. It can see who talks to whom and when, file names, types and sizes, reactions, and who is online. It stores an encrypted copy of your private key and never the key itself; it does see your passphrase while you sign in, so it has to be trusted not to keep it.
+The server cannot read message text or the contents of files, and it never receives your passphrase (only a login secret derived from it, which cannot unlock your key). It can see who talks to whom and when, file names, types and sizes, reactions, and who is online. It stores an encrypted copy of your private key and never the key itself.
 
 [SECURITY.md](SECURITY.md) has the full list, the limits of the design, and what is planned next. This is a portfolio project and has not had an independent security review.
 
@@ -29,7 +32,7 @@ The server cannot read message text or the contents of files. It can see who tal
 
 - **Next.js 16** (App Router, TypeScript, Tailwind 4) on **Vercel**: pages and the sign-in, key and token API routes.
 - **Cloudflare Worker** with two Durable Object classes ([PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver), deployed with Wrangler): the lobby (presence, requests, conversation list) and one room per conversation. Encrypted media goes to **R2**.
-- **Turso** (libSQL): accounts, public keys, passphrase hashes (Argon2id) and encrypted key backups. No messages.
+- **Turso** (libSQL): accounts, public keys, Argon2id hashes of login secrets, encrypted key backups and the shared rate-limit counters. No messages.
 - **Web Crypto** in the browser: ECDH P-256, HKDF-SHA256, AES-256-GCM, PBKDF2. No crypto libraries.
 - **Interface:** [React Three Fiber](https://r3f.docs.pmnd.rs/) and three.js for the 3D scene on the landing page, [Motion](https://motion.dev/) for its scroll animations, [Radix](https://www.radix-ui.com/) for dialogs, [Sonner](https://sonner.emilkowal.ski/) for notices, [Lucide](https://lucide.dev/) icons.
 
@@ -81,12 +84,12 @@ Open two different browsers (or one normal and one private window), create two a
 npm run lint
 npm run typecheck          # the app
 npm run party:typecheck    # the Worker
-npm test                   # standalone checks: crypto, key backup, preview rules, request rules, sign-in, recovery codes
+npm test                   # standalone checks: crypto, key backup, preview rules, request rules, sign-in, recovery codes, login secret
 npm run test:realtime      # needs `npm run party:dev` and the database from .env
 npm run test:api           # needs the Worker and the app; set APP_URL if not on :3000
 ```
 
-`npm test` runs without any server and is what CI runs, together with lint, both type checks and a production build ([.github/workflows/ci.yml](.github/workflows/ci.yml)). The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, saving, media, unread counts and previews, reactions, disappearing messages, edits and profiles. One more check needs a Worker restart in the middle and is run by hand: `scripts/request-restart-check.ts` shows that a chat request to someone offline is still there afterwards (the steps are at the top of the file).
+`npm test` runs without any server and is what CI runs, together with lint, both type checks and a production build ([.github/workflows/ci.yml](.github/workflows/ci.yml)). The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, the two modes and save requests, media, unread counts and previews, reactions, disappearing messages, edits, profiles, blocking and account deletion. The API checks cover tickets, recovery, sign-in with the login secret, the upgrade of older accounts, account deletion and the shared rate limit. One more check needs a Worker restart in the middle and is run by hand: `scripts/request-restart-check.ts` shows that a chat request to someone offline is still there afterwards (the steps are at the top of the file).
 
 ## Deploying
 
@@ -94,14 +97,13 @@ npm run test:api           # needs the Worker and the app; set APP_URL if not on
 
 ## Status
 
-Working and deployed: accounts, the request handshake, encrypted text and media, saving per conversation, delete, edit, reactions, replies, disappearing messages, unread counts, profiles, multi-device restore, safety numbers with key pinning, recovery codes for a forgotten passphrase, and the in-browser demo.
+Working and deployed: accounts, the request handshake, encrypted text and media, Normal and Secure chats with save requests, delete, edit, reactions, replies, disappearing messages, unread counts, profiles, multi-device restore, safety numbers with key pinning, recovery codes for a forgotten passphrase, sign-in without sending the passphrase, blocking, account deletion, a page per chat, and the in-browser demo.
 
 Known gaps, in the order they matter (details in [SECURITY.md](SECURITY.md) and [ROADMAP.md](ROADMAP.md)):
 
-- The passphrase is sent to the server at sign-in. The fix is to derive a separate login secret in the browser.
 - Messages are not authenticated beyond AES-GCM, and there is no forward secrecy.
 - File names, types and sizes are not encrypted.
-- No account deletion, no blocking, no shared rate limiter.
+- Accounts from before the login secret send their passphrase once more, at their next sign-in.
 
 ## Design
 

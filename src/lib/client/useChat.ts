@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createConversationSocket } from "./party";
+import { closeWhenIdle } from "./idle-close";
 import { uploadImage, uploadAudio, uploadFile, downloadMedia } from "./media";
 import { getConversationKey } from "@/lib/crypto/keystore";
 import { encryptMessage, decryptMessage } from "@/lib/crypto/conversation";
@@ -9,6 +10,7 @@ import type {
   ChatServerMessage,
   DeleteItem,
   MediaRef,
+  ModeState,
   ReceiptState,
 } from "@/lib/protocol";
 
@@ -46,7 +48,15 @@ export type ChatState = {
   keyReady: boolean;
   persistMine: boolean;
   persistEffective: boolean;
+  /** Normal (history kept) or Secure; plus a pending request to save and a recent decline. */
+  mode: ModeState;
   disappearTtl: number;
+  /** A problem to show once (for example the daily upload limit). */
+  notice: string | null;
+  /** A mode:state has arrived (a Worker from before modes never sends one). */
+  modeSeen?: boolean;
+  /** The server will not open this chat (a block, or the connection is gone). */
+  refused: boolean;
 };
 
 const RANK: Record<ReceiptState, number> = { delivered: 1, read: 2 };
@@ -74,7 +84,10 @@ export function useChat(
     keyReady: getConversationKey(conversationId) !== null,
     persistMine: false,
     persistEffective: false,
+    mode: { mode: "normal" },
     disappearTtl: 0,
+    notice: null,
+    refused: false,
   });
   const socketRef = useRef<ReturnType<typeof createConversationSocket> | null>(
     null,
@@ -183,8 +196,13 @@ export function useChat(
   );
 
   useEffect(() => {
-    const socket = createConversationSocket(conversationId, peerUserId);
+    const socket = createConversationSocket(conversationId, peerUserId, () =>
+      setState((s) => ({ ...s, refused: true })),
+    );
     socketRef.current = socket;
+    // A Normal chat hidden for a while lets go of its connection (its history
+    // is saved, so nothing is missed); a Secure chat keeps it.
+    const stopIdleClose = closeWhenIdle(socket, () => persistRef.current);
     const aesKey = getConversationKey(conversationId);
 
     const send = (obj: unknown) => socket.send(JSON.stringify(obj));
@@ -285,10 +303,20 @@ export function useChat(
           setState((s) => ({ ...s, peerOnline: msg.online }));
           return;
         case "persist:state":
+          // Sent alongside mode:state; a Worker from before modes sends only this.
           setState((s) => ({
             ...s,
             persistMine: msg.mine,
             persistEffective: msg.effective,
+            mode: s.modeSeen ? s.mode : { mode: msg.effective ? "normal" : "secure" },
+          }));
+          return;
+        case "mode:state":
+          setState((s) => ({
+            ...s,
+            modeSeen: true,
+            mode: { mode: msg.mode, request: msg.request, declined: msg.declined },
+            persistEffective: msg.mode === "normal",
           }));
           return;
         case "disappear:state":
@@ -409,6 +437,7 @@ export function useChat(
       socket.removeEventListener("open", onOpen);
       socket.removeEventListener("close", onClose);
       document.removeEventListener("visibilitychange", flushSeen);
+      stopIdleClose();
       waiting.clear();
       socket.close();
       socketRef.current = null;
@@ -457,8 +486,11 @@ export function useChat(
         );
         if (socket?.readyState === WebSocket.OPEN) markStatus(setState, id, "sent");
         else queued.current.add(id); // goes out, and is marked sent, on open
-      } catch {
+      } catch (err) {
         markStatus(setState, id, "failed");
+        if (err instanceof Error && /upload limit/.test(err.message)) {
+          setState((s) => ({ ...s, notice: err.message }));
+        }
       }
     },
     [key],
@@ -507,8 +539,11 @@ export function useChat(
               : m,
           ),
         }));
-      } catch {
+      } catch (err) {
         markStatus(setState, id, "failed");
+        if (err instanceof Error && /upload limit/.test(err.message)) {
+          setState((s) => ({ ...s, notice: err.message }));
+        }
       }
     },
     [conversationId, peerUserId, trackUrl],
@@ -564,8 +599,11 @@ export function useChat(
               : m,
           ),
         }));
-      } catch {
+      } catch (err) {
         markStatus(setState, id, "failed");
+        if (err instanceof Error && /upload limit/.test(err.message)) {
+          setState((s) => ({ ...s, notice: err.message }));
+        }
       }
     },
     [conversationId, peerUserId, trackUrl],
@@ -625,8 +663,11 @@ export function useChat(
               : m,
           ),
         }));
-      } catch {
+      } catch (err) {
         markStatus(setState, id, "failed");
+        if (err instanceof Error && /upload limit/.test(err.message)) {
+          setState((s) => ({ ...s, notice: err.message }));
+        }
       }
     },
     [conversationId, peerUserId, trackUrl],
@@ -665,6 +706,23 @@ export function useChat(
   const setPersist = useCallback((on: boolean) => {
     socketRef.current?.send(JSON.stringify({ type: "persist:set", on }));
   }, []);
+
+  // Modes: ask to save (Secure -> Normal), withdraw, answer, or go Secure now.
+  const sendMode = useCallback((msg: object) => {
+    socketRef.current?.send(JSON.stringify(msg));
+  }, []);
+  const requestSave = useCallback(() => sendMode({ type: "mode:request" }), [sendMode]);
+  const cancelSaveRequest = useCallback(() => sendMode({ type: "mode:cancel" }), [sendMode]);
+  const answerSaveRequest = useCallback(
+    (accept: boolean) => sendMode({ type: "mode:respond", accept }),
+    [sendMode],
+  );
+  const goSecure = useCallback(
+    (clear: boolean) => sendMode({ type: "mode:secure", clear }),
+    [sendMode],
+  );
+  const dismissDecline = useCallback(() => sendMode({ type: "mode:dismiss" }), [sendMode]);
+  const clearNotice = useCallback(() => setState((s) => ({ ...s, notice: null })), []);
 
   const clearHistory = useCallback(() => {
     socketRef.current?.send(JSON.stringify({ type: "history:clear" }));
@@ -732,6 +790,12 @@ export function useChat(
     editMessage,
     setTyping,
     setPersist,
+    requestSave,
+    cancelSaveRequest,
+    answerSaveRequest,
+    goSecure,
+    dismissDecline,
+    clearNotice,
     setDisappear,
     clearHistory,
   };

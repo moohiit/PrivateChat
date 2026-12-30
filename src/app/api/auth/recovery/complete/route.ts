@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getUserByUsername } from "@/lib/users";
 import { hashPassword, verifySecret } from "@/lib/auth-hash";
+import { loginSecretFor } from "@/lib/account-auth";
 import { getRecovery, replacePassphrase } from "@/lib/recovery";
 import { recoverCompleteSchema } from "@/lib/validation";
 import { createSession } from "@/lib/session";
@@ -15,7 +16,7 @@ const NO_MATCH = "That username and recovery code don't match.";
  * signed in.
  */
 export async function POST(req: Request) {
-  const limit = rateLimit(`recover:${clientIp(req)}`, 5, 60_000);
+  const limit = await rateLimit(`recover:${clientIp(req)}`, 5, 60_000);
   if (!limit.ok) {
     return NextResponse.json({ error: "too many attempts, try again shortly" }, { status: 429 });
   }
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  const { username, auth, password, wrappedKey } = parsed.data;
+  const { username, auth, loginSecret, password, wrappedKey } = parsed.data;
 
   const user = await getUserByUsername(username);
   const row = user ? await getRecovery(user.id) : null;
@@ -36,7 +37,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: NO_MATCH }, { status: 401 });
   }
 
-  await replacePassphrase(user.id, await hashPassword(password), wrappedKey);
+  await replacePassphrase(user.id, await hashPassword(await loginSecretFor({ loginSecret, password }, user.username)), wrappedKey);
   await createSession({ userId: user.id, username: user.username });
   return NextResponse.json({ userId: user.id, username: user.username });
 }

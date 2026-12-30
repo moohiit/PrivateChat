@@ -14,6 +14,13 @@ export const passwordSchema = z
   .min(8, "passphrase must be at least 8 characters")
   .max(200);
 
+/**
+ * The login secret (src/lib/crypto/login-secret.ts): 32 bytes, base64url. It is
+ * what browsers send in place of the passphrase. Routes still accept a
+ * passphrase from tabs opened before the change.
+ */
+export const loginSecretSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/, "invalid login secret");
+
 /** Base64 ECDH P-256 public key (SPKI). Bounded to reject junk. */
 export const publicKeySchema = z.string().min(40).max(2000);
 
@@ -35,20 +42,25 @@ export const recoverySchema = z.object({
   wrappedKey: wrappedKeySchema,
 });
 
+const needsSecret = (v: { loginSecret?: string; password?: string }) => !!(v.loginSecret || v.password);
+const SECRET_REQUIRED = { message: "passphrase is required" };
+
 export const signupSchema = z.object({
   username: usernameSchema,
-  password: passwordSchema,
+  loginSecret: loginSecretSchema.optional(),
+  password: passwordSchema.optional(),
   publicKey: publicKeySchema,
   wrappedKey: wrappedKeySchema,
   // Optional so a browser that has not reloaded since this was added can
   // still sign up; the dashboard then offers to create a code.
   recovery: recoverySchema.optional(),
-});
+}).refine(needsSecret, SECRET_REQUIRED);
 
-/** Set up or replace the recovery code: needs the current passphrase. */
+/** Set up or replace the recovery code: needs the current passphrase (its login secret). */
 export const setRecoverySchema = recoverySchema.extend({
-  password: passwordSchema,
-});
+  loginSecret: loginSecretSchema.optional(),
+  password: passwordSchema.optional(),
+}).refine(needsSecret, SECRET_REQUIRED);
 
 /** Forgot passphrase, step 1: prove the code, get the recovery copy. */
 export const recoverStartSchema = z.object({
@@ -56,23 +68,34 @@ export const recoverStartSchema = z.object({
   auth: z.string().min(40).max(64),
 });
 
-/** Forgot passphrase, step 2: the new passphrase and the key locked with it. */
+/** Forgot passphrase, step 2: the new passphrase (its login secret) and the key locked with it. */
 export const recoverCompleteSchema = recoverStartSchema.extend({
-  password: passwordSchema,
+  loginSecret: loginSecretSchema.optional(),
+  password: passwordSchema.optional(),
   wrappedKey: wrappedKeySchema,
-});
+}).refine(needsSecret, SECRET_REQUIRED);
 
-/** Change the passphrase while signed in. */
+/** Change the passphrase while signed in: current and new, as login secrets. */
 export const changePassphraseSchema = z.object({
-  currentPassword: passwordSchema,
-  password: passwordSchema,
+  currentLoginSecret: loginSecretSchema.optional(),
+  currentPassword: passwordSchema.optional(),
+  loginSecret: loginSecretSchema.optional(),
+  password: passwordSchema.optional(),
   wrappedKey: wrappedKeySchema,
-});
+}).refine((v) => !!(v.currentLoginSecret || v.currentPassword), SECRET_REQUIRED)
+  .refine(needsSecret, SECRET_REQUIRED);
 
 export const loginSchema = z.object({
   username: usernameSchema,
-  password: passwordSchema,
-});
+  loginSecret: loginSecretSchema.optional(),
+  password: passwordSchema.optional(),
+}).refine(needsSecret, SECRET_REQUIRED);
+
+/** Delete the account: needs the passphrase (its login secret) as well as the session. */
+export const deleteAccountSchema = z.object({
+  loginSecret: loginSecretSchema.optional(),
+  password: passwordSchema.optional(),
+}).refine(needsSecret, SECRET_REQUIRED);
 
 export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;

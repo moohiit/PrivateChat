@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { getUserById } from "@/lib/users";
-import { hashPassword, verifyLogin } from "@/lib/auth-hash";
+import { hashPassword } from "@/lib/auth-hash";
+import { checkAccountSecret } from "@/lib/account-auth";
 import { getRecovery, saveRecovery } from "@/lib/recovery";
 import { setRecoverySchema } from "@/lib/validation";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
@@ -29,7 +30,7 @@ export async function POST(req: Request) {
   if (!session) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  const limit = rateLimit(`recovery-set:${session.userId}:${clientIp(req)}`, 10, 60_000);
+  const limit = await rateLimit(`recovery-set:${session.userId}:${clientIp(req)}`, 10, 60_000);
   if (!limit.ok) {
     return NextResponse.json({ error: "too many attempts, try again shortly" }, { status: 429 });
   }
@@ -39,7 +40,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid input" }, { status: 400 });
   }
   const user = await getUserById(session.userId);
-  if (!(await verifyLogin(user?.pwd_hash, parsed.data.password)) || !user) {
+  const check = await checkAccountSecret(user, { loginSecret: parsed.data.loginSecret, password: parsed.data.password });
+  if (check === "needs-passphrase") {
+    return NextResponse.json({ error: "legacy account", needsPassphrase: true }, { status: 409 });
+  }
+  if (check !== "ok" || !user) {
     return NextResponse.json({ error: "wrong passphrase" }, { status: 401 });
   }
 

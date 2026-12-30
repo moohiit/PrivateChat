@@ -18,7 +18,7 @@ const NO_MATCH = "That username and recovery code don't match.";
  */
 export async function POST(req: Request) {
   const ip = clientIp(req);
-  const limit = rateLimit(`recover:${ip}`, 5, 60_000);
+  const limit = await rateLimit(`recover:${ip}`, 5, 60_000);
   if (!limit.ok) {
     return NextResponse.json(
       { error: "too many attempts, try again shortly" },
@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: NO_MATCH }, { status: 401 });
   }
   const { username, auth } = parsed.data;
-  const perAccount = rateLimit(`recover-user:${username.toLowerCase()}`, 10, 60 * 60_000);
+  const perAccount = await rateLimit(`recover-user:${username.toLowerCase()}`, 10, 60 * 60_000);
   if (!perAccount.ok) {
     return NextResponse.json({ error: "too many attempts, try again later" }, { status: 429 });
   }

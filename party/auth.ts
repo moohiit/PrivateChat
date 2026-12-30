@@ -1,5 +1,5 @@
 import { jwtVerify } from "jose";
-import { CONTACT_CHECK_AUDIENCE } from "../src/lib/protocol";
+import { CONTACT_CHECK_AUDIENCE, DELETE_USER_AUDIENCE } from "../src/lib/protocol";
 
 /**
  * Claims carried by the short-lived "connect token" that the Next.js (Vercel)
@@ -90,4 +90,18 @@ export async function verifyContactCheckToken(
     throw new Error("invalid contact-check claims");
   }
   return { userId: payload.sub, peerId: payload.peer };
+}
+
+/**
+ * Server-to-server: the Next.js API deleted this account and asks the Worker
+ * to erase what it holds for it. Own audience, 30-second token.
+ */
+export async function verifyDeleteUserToken(token: string, secret: string): Promise<{ userId: string }> {
+  if (!token) throw new Error("missing token");
+  if (!secret) throw new Error("missing JWT secret");
+  const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
+    audience: DELETE_USER_AUDIENCE,
+  });
+  if (!payload.sub) throw new Error("invalid delete-user claims");
+  return { userId: payload.sub };
 }

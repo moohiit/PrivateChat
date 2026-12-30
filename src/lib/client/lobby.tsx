@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { createLobbySocket } from "./party";
+import { closeWhenIdle } from "./idle-close";
 import {
   importPeerPublicKey,
   deriveConversationKey,
@@ -38,6 +39,7 @@ import type {
   LobbyServerMessage,
   PresenceUser,
   PreviewKind,
+  SaveRequestState,
 } from "@/lib/protocol";
 
 export type ConnStatus = "connecting" | "connected" | "disconnected";
@@ -87,6 +89,10 @@ type LobbyState = {
   /** True once the server's conversation list has arrived. */
   synced: boolean;
   activity: Record<string, ConvActivity>;
+  /** Pending requests to save a Secure chat's history, by conversation id. */
+  saveRequests: Record<string, SaveRequestState>;
+  /** People I have blocked. */
+  blocked: PresenceUser[];
   visible: boolean;
   error: string | null;
 };
@@ -103,6 +109,8 @@ type LobbyContextValue = LobbyState & {
   /** Accept the changed public key of a "key-changed" conversation. */
   acceptKeyChange: (conversationId: string) => Promise<void>;
   setVisibility: (on: boolean) => void;
+  /** Block or unblock someone (no requests, chat or presence between you). */
+  setBlocked: (userId: string, on: boolean) => void;
   clearError: () => void;
 };
 
@@ -116,6 +124,8 @@ const INITIAL: LobbyState = {
   conversations: [],
   synced: false,
   activity: {},
+  saveRequests: {},
+  blocked: [],
   visible: false,
   error: null,
 };
@@ -198,6 +208,10 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
           c.preview ?? null,
         );
       }
+      const saveRequests: Record<string, SaveRequestState> = {};
+      for (const c of msg.conversations) {
+        if (c.saveRequest) saveRequests[c.conversationId] = c.saveRequest;
+      }
       return {
         ...state,
         conversations: added.length
@@ -205,7 +219,14 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
           : state.conversations,
         synced: true,
         activity,
+        saveRequests,
       };
+    }
+    case "conversation:save-request": {
+      const saveRequests = { ...state.saveRequests };
+      if (msg.state) saveRequests[msg.conversationId] = msg.state;
+      else delete saveRequests[msg.conversationId];
+      return { ...state, saveRequests };
     }
     case "conversation:activity":
       return {
@@ -253,6 +274,24 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
       };
     case "visibility:state":
       return { ...state, visible: msg.on };
+    case "blocks:snapshot":
+      return { ...state, blocked: msg.blocked };
+    case "conversation:removed": {
+      const gone = state.conversations.find((c) => c.conversationId === msg.conversationId);
+      const activity = { ...state.activity };
+      delete activity[msg.conversationId];
+      const saveRequests = { ...state.saveRequests };
+      delete saveRequests[msg.conversationId];
+      return {
+        ...state,
+        conversations: state.conversations.filter((c) => c.conversationId !== msg.conversationId),
+        activity,
+        saveRequests,
+        error: gone
+          ? `@${gone.peer.username} deleted their account, so your chat with them was removed.`
+          : state.error,
+      };
+    }
     case "error":
       return { ...state, error: msg.message };
     default:
@@ -500,6 +539,9 @@ export function LobbyProvider({
   useEffect(() => {
     const socket = createLobbySocket();
     socketRef.current = socket;
+    // A tab left in the background lets go of the lobby connection after a
+    // while and catches up from the server's snapshot when it is shown again.
+    const stopIdleClose = closeWhenIdle(socket);
 
     const onOpen = () => setState((s) => ({ ...s, status: "connected" }));
     const onClose = () => setState((s) => ({ ...s, status: "disconnected" }));
@@ -545,6 +587,7 @@ export function LobbyProvider({
       socket.removeEventListener("close", onClose);
       socket.removeEventListener("error", onError);
       socket.removeEventListener("message", onMessage);
+      stopIdleClose();
       socket.close();
       socketRef.current = null;
     };
@@ -602,6 +645,10 @@ export function LobbyProvider({
     },
     [send],
   );
+  const setBlocked = useCallback(
+    (userId: string, on: boolean) => send({ type: "block:set", userId, on }),
+    [send],
+  );
   const clearError = useCallback(
     () => setState((s) => ({ ...s, error: null })),
     [],
@@ -619,6 +666,7 @@ export function LobbyProvider({
         reject,
         acceptKeyChange,
         setVisibility,
+        setBlocked,
         clearError,
       }}
     >

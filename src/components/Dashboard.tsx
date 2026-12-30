@@ -13,7 +13,7 @@ import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import SecurityCard, { useRecoveryStatus } from "@/components/SecurityCard";
 import { useProfile } from "@/lib/client/profile";
 import { openChat } from "@/lib/client/chat-route";
-import type { Conversation, PreviewKind } from "@/lib/protocol";
+import type { Conversation, PreviewKind, SaveRequestState } from "@/lib/protocol";
 
 /** The home page for a signed-in user. Needs the LobbyProvider above it. */
 export default function Dashboard({ selfUsername }: { selfUsername: string }) {
@@ -57,6 +57,7 @@ export default function Dashboard({ selfUsername }: { selfUsername: string }) {
         <OnlineCard onOpen={open} />
       </div>
       <ConversationsCard onOpen={open} />
+      <BlockedCard />
       {!missingRecovery && security}
     </div>
   );
@@ -212,7 +213,7 @@ function NewChatCard() {
 }
 
 function RequestsCard() {
-  const { incoming, accept, reject } = useLobby();
+  const { incoming, accept, reject, setBlocked } = useLobby();
   return (
     <Card title="Incoming requests" count={incoming.length}>
       {incoming.length === 0 ? (
@@ -238,11 +239,44 @@ function RequestsCard() {
                 >
                   Decline
                 </button>
+                <button
+                  onClick={() => setBlocked(u.userId, true)}
+                  title="Decline and stop this person from sending requests"
+                  className="rounded-md px-2 py-1.5 text-xs text-faint hover:bg-danger/10 hover:text-danger"
+                >
+                  Block
+                </button>
               </span>
             </li>
           ))}
         </ul>
       )}
+    </Card>
+  );
+}
+
+/** People I blocked, with Unblock. Hidden while the list is empty. */
+function BlockedCard() {
+  const { blocked, setBlocked } = useLobby();
+  if (blocked.length === 0) return null;
+  return (
+    <Card title="Blocked" count={blocked.length}>
+      <ul className="flex flex-col gap-2">
+        {blocked.map((u) => (
+          <li
+            key={u.userId}
+            className="flex items-center justify-between gap-2 rounded-lg bg-surface-strong px-3 py-2.5"
+          >
+            <span className="identifier truncate text-sm">{u.username ? `@${u.username}` : "Someone"}</span>
+            <button
+              onClick={() => setBlocked(u.userId, false)}
+              className="btn-ghost rounded-md px-3 py-1.5 text-xs"
+            >
+              Unblock
+            </button>
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }
@@ -335,10 +369,13 @@ function ConversationsCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
     convoCrypto,
     online,
     activity,
+    saveRequests,
+    blocked,
     selfUserId,
     acceptKeyChange,
   } = useLobby();
   const onlineIds = new Set(online.map((u) => u.userId));
+  const blockedIds = new Set(blocked.map((u) => u.userId));
   // Most recent activity first; conversations with no messages keep their order.
   const sorted = [...conversations].sort(
     (a, b) =>
@@ -369,6 +406,8 @@ function ConversationsCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
               crypto={convoCrypto[c.conversationId]}
               online={onlineIds.has(c.peer.userId)}
               activity={activity[c.conversationId]}
+              saveRequest={saveRequests[c.conversationId]}
+              blocked={blockedIds.has(c.peer.userId)}
               selfUserId={selfUserId}
               onOpen={() => onOpen(c)}
               onAcceptKey={() => acceptKeyChange(c.conversationId)}
@@ -422,6 +461,8 @@ function ConversationRow({
   crypto,
   online,
   activity,
+  saveRequest,
+  blocked = false,
   selfUserId,
   onOpen,
   onAcceptKey,
@@ -431,6 +472,8 @@ function ConversationRow({
   crypto?: { status: string; safetyNumber?: string };
   online: boolean;
   activity?: ConvActivity;
+  saveRequest?: SaveRequestState;
+  blocked?: boolean;
   selfUserId: string;
   onOpen: () => void;
   onAcceptKey: () => void;
@@ -447,8 +490,18 @@ function ConversationRow({
   if (status !== "ready") {
     preview = badge.text;
     previewColor = status === "key-changed" ? "text-danger" : "text-faint";
+  } else if (blocked) {
+    preview = "Blocked · open to unblock";
+    previewColor = "text-faint";
+  } else if (saveRequest === "incoming") {
+    // The other person asked to keep this Secure chat's history: open the
+    // chat to accept or decline.
+    preview = "Wants to save this chat's history · open to answer";
+    previewColor = "text-accent";
   } else if (activity?.preview) {
     preview = previewLine(activity.preview, selfUserId);
+  } else if (saveRequest === "outgoing") {
+    preview = "You asked to save this chat's history";
   } else preview = "No messages yet";
 
   return (

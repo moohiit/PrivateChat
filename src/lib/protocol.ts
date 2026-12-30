@@ -17,6 +17,9 @@ export type PresenceUser = {
  */
 export const CONTACT_CHECK_AUDIENCE = "privatechat:contact-check";
 
+/** JWT audience for the server-to-server "this account was deleted" call. */
+export const DELETE_USER_AUDIENCE = "privatechat:delete-user";
+
 /** An established conversation between the local user and a peer. */
 export type Conversation = {
   conversationId: string;
@@ -40,11 +43,22 @@ export type ConversationPreview = {
   iv?: string;
 };
 
+/**
+ * A pending request to start saving a Secure chat's history (switch it to
+ * Normal), as seen by one member: "incoming" = the other person asked,
+ * "outgoing" = I asked and they have not answered.
+ */
+export type SaveRequestState = "incoming" | "outgoing";
+
 /** A conversation plus its unread count + last-activity preview. */
 export type ConversationSummary = Conversation & {
   unread: number;
   preview?: ConversationPreview;
   lastAt: number;
+  /** Absent when no request is pending (or the Worker predates the field). */
+  saveRequest?: SaveRequestState;
+  /** I blocked this person: the chat cannot be opened until I unblock them. */
+  blocked?: boolean;
 };
 
 /* ------------------------------- Lobby ---------------------------------- */
@@ -54,7 +68,9 @@ export type LobbyClientMessage =
   | { type: "request:send"; toUserId: string }
   | { type: "request:accept"; fromUserId: string }
   | { type: "request:reject"; fromUserId: string }
-  | { type: "visibility:set"; on: boolean };
+  | { type: "visibility:set"; on: boolean }
+  /** Block or unblock someone: no requests, chat or presence between you. */
+  | { type: "block:set"; userId: string; on: boolean };
 
 /** Lobby: messages the server pushes to the browser. */
 export type LobbyServerMessage =
@@ -83,6 +99,16 @@ export type LobbyServerMessage =
   | { type: "request:accepted"; with: PresenceUser; conversationId: string }
   | { type: "request:rejected"; byUserId: string }
   | { type: "visibility:state"; on: boolean }
+  /** A save-history request was made, answered or withdrawn (null = none pending). */
+  | {
+      type: "conversation:save-request";
+      conversationId: string;
+      state: SaveRequestState | null;
+    }
+  /** The people I have blocked. */
+  | { type: "blocks:snapshot"; blocked: PresenceUser[] }
+  /** A conversation is gone: the other person deleted their account. */
+  | { type: "conversation:removed"; conversationId: string; reason: "deleted" }
   | { type: "error"; message: string };
 
 /* --------------------------- Conversation ------------------------------ */
@@ -136,6 +162,22 @@ export const DISAPPEAR_MAX_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 /** An item to delete: message id + its media id (so the blob can be removed). */
 export type DeleteItem = { id: string; mediaId?: string };
 
+/**
+ * How a conversation treats its messages.
+ * - "normal": like WhatsApp: every message is stored (as ciphertext) so the
+ *   history survives reloads and new devices. New chats start here.
+ * - "secure": messages are relayed and not stored. Switching back to Normal
+ *   needs the other person to accept a request.
+ */
+export type ChatMode = "normal" | "secure";
+
+/** The room's mode, a pending request to switch to Normal, and a recent decline. */
+export type ModeState = {
+  mode: ChatMode;
+  request?: { from: string; at: number };
+  declined?: { by: string; at: number };
+};
+
 /** Conversation room: messages the browser sends. Message text is ciphertext. */
 export type ChatClientMessage =
   | {
@@ -149,7 +191,18 @@ export type ChatClientMessage =
     }
   | { type: "receipt"; id: string; state: ReceiptState }
   | { type: "typing"; on: boolean }
+  /** Legacy (before modes): on = ask to save / accept; off = stop saving, keep history. */
   | { type: "persist:set"; on: boolean }
+  /** Secure only: ask the other person to switch to Normal (accepts theirs if pending). */
+  | { type: "mode:request" }
+  /** Withdraw my pending request. */
+  | { type: "mode:cancel" }
+  /** Answer the other person's request. */
+  | { type: "mode:respond"; accept: boolean }
+  /** Normal only: switch to Secure now, clearing the saved history or keeping it. */
+  | { type: "mode:secure"; clear: boolean }
+  /** Hide the "they declined" notice. */
+  | { type: "mode:dismiss" }
   | { type: "message:delete"; items: DeleteItem[] }
   | { type: "disappear:set"; ttl: number } // ttl ms; 0 = off, else DISAPPEAR_MIN_MS..DISAPPEAR_MAX_MS
   | { type: "reaction"; id: string; emoji: string; op: "add" | "remove" }
@@ -176,7 +229,9 @@ export type ChatServerMessage =
   | { type: "message:expiry"; id: string; expiresAt: number }
   | { type: "peer:typing"; on: boolean }
   | { type: "peer:presence"; online: boolean }
+  /** Legacy mirror of mode:state for clients from before modes. */
   | { type: "persist:state"; mine: boolean; effective: boolean }
+  | ({ type: "mode:state" } & ModeState)
   | { type: "disappear:state"; ttl: number }
   | {
       type: "reaction";

@@ -9,8 +9,10 @@ import {
 import { MAX_IMAGE_BYTES, MAX_FILE_BYTES } from "@/lib/client/media";
 import { startWavRecording, type WavRecorder } from "@/lib/client/recorder";
 import { useProfile } from "@/lib/client/profile";
+import { useLobby } from "@/lib/client/lobby";
 import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import ChatModeBar from "@/components/ChatModeBar";
 import TimerPicker from "@/components/timer/TimerPicker";
 import { formatDuration } from "@/lib/duration";
 import type { Conversation } from "@/lib/protocol";
@@ -108,6 +110,7 @@ export default function ChatView({
   onBack: () => void;
 }) {
   const { peer, conversationId } = conversation;
+  const { setBlocked } = useLobby();
   const peerProfile = useProfile(peer.userId);
   const peerName = peerProfile?.displayName || peer.username;
   const {
@@ -116,8 +119,9 @@ export default function ChatView({
     peerOnline,
     peerTyping,
     keyReady,
-    persistMine,
-    persistEffective,
+    mode,
+    notice,
+    refused,
     disappearTtl,
     sendText,
     sendImage,
@@ -127,7 +131,12 @@ export default function ChatView({
     react,
     editMessage,
     setTyping,
-    setPersist,
+    requestSave,
+    cancelSaveRequest,
+    answerSaveRequest,
+    goSecure,
+    dismissDecline,
+    clearNotice,
     setDisappear,
     clearHistory,
   } = useChat(conversationId, peer.userId, selfUserId);
@@ -138,6 +147,7 @@ export default function ChatView({
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
+
   const [recording, setRecording] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -365,52 +375,37 @@ export default function ChatView({
             >
               Select
             </button>
+            <ConfirmDialog
+              danger
+              title={`Block ${peerName}?`}
+              description="You won't see each other online, they can't send you chat requests, and neither of you can open this chat until you unblock them. They are not told. Saved history stays as it is."
+              confirmLabel="Block"
+              onConfirm={() => {
+                setBlocked(peer.userId, true);
+                onBack();
+              }}
+              trigger={
+                <button className="rounded-lg px-3 py-1.5 text-xs text-faint hover:bg-danger/10 hover:text-danger">
+                  Block
+                </button>
+              }
+            />
           </>
         )}
       </header>
 
-      {/* Persistence controls */}
-      <div className="flex items-center justify-between gap-2 border-b border-border-soft px-4 py-2">
-        <button
-          onClick={() => setPersist(!persistMine)}
-          disabled={!keyReady || !connected}
-          className="flex items-center gap-2 text-xs disabled:opacity-50"
-          title="Both people must enable saving for history (and photos) to persist"
-        >
-          <span
-            className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-              persistMine ? "bg-accent" : "bg-surface-strong"
-            }`}
-          >
-            <span
-              className={`inline-block h-3 w-3 transform rounded-full bg-bg transition-transform ${
-                persistMine ? "translate-x-3.5" : "translate-x-0.5"
-              }`}
-            />
-          </span>
-          <span className="text-muted">
-            {persistEffective ? (
-              <span className="text-accent">saving history</span>
-            ) : persistMine ? (
-              "waiting for peer to enable"
-            ) : (
-              "save history"
-            )}
-          </span>
-        </button>
-        <ConfirmDialog
-          danger
-          title="Clear this chat's history?"
-          description="Everything saved for this conversation is deleted from the server, with its photos, voice notes and files, and both screens are cleared. This cannot be undone."
-          confirmLabel="Clear history"
-          onConfirm={clearHistory}
-          trigger={
-            <button className="text-xs text-faint hover:text-danger">
-              Clear history
-            </button>
-          }
-        />
-      </div>
+      <ChatModeBar
+        mode={mode}
+        selfUserId={selfUserId}
+        peerName={peerName}
+        disabled={!keyReady || !connected}
+        onRequestSave={requestSave}
+        onCancelRequest={cancelSaveRequest}
+        onAnswer={answerSaveRequest}
+        onGoSecure={goSecure}
+        onDismissDecline={dismissDecline}
+        onClearHistory={clearHistory}
+      />
 
       {/* Disappearing messages */}
       <div className="flex items-center justify-between gap-2 border-b border-border-soft px-4 py-2">
@@ -447,14 +442,23 @@ export default function ChatView({
         </div>
       </div>
 
-      <ConnectionNotice connected={connected} />
+      {refused ? (
+        <p className="border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-warn">
+          This chat isn&apos;t available right now. You can&apos;t send or receive messages in it.
+        </p>
+      ) : (
+        <ConnectionNotice connected={connected} />
+      )}
 
-      {error && (
+      {(error || notice) && (
         <button
-          onClick={() => setError(null)}
+          onClick={() => {
+            setError(null);
+            clearNotice();
+          }}
           className="border-b border-warn/30 bg-warn/10 px-4 py-1.5 text-left text-xs text-warn"
         >
-          {error} — dismiss
+          {error || notice} — dismiss
         </button>
       )}
 

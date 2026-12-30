@@ -1,3 +1,4 @@
+import { getServerByName } from "partyserver";
 import { verifyConversationTicket } from "./auth";
 import type { Env } from "./env";
 
@@ -9,12 +10,14 @@ import type { Env } from "./env";
  * Access is authorized by the conversation ticket (same token as the
  * WebSocket), scoped to the ticket's conversation id.
  *
- *   POST   /media           (body = ciphertext)        -> { id }
+ *   POST   /media           (body = ciphertext)        -> { id }   (429 past the daily quota)
  *   GET    /media/<cid>/<id>                            -> ciphertext bytes
  *   DELETE /media/<cid>/<id>                            -> { ok }
  */
 
 const MAX_UPLOAD = 8 * 1024 * 1024; // 8 MB ciphertext cap
+/** Encrypted bytes one person may upload per UTC day, across all chats. */
+export const DAILY_UPLOAD_BYTES = 200 * 1024 * 1024;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -71,7 +74,14 @@ export async function handleMedia(
     if (declared > MAX_UPLOAD) return json({ error: "too large" }, 413);
     const body = await request.arrayBuffer();
     if (body.byteLength > MAX_UPLOAD) return json({ error: "too large" }, 413);
-    const persist = url.searchParams.get("persist") === "1";
+    // Whether the object is kept follows the conversation's mode, decided by
+    // the room, not by anything in the request.
+    const room = await getServerByName(env.Main, claims.conversationId);
+    const persist = await room.isSaving();
+    const lobby = await getServerByName(env.Lobby, "main");
+    if (!(await lobby.takeUploadQuota(claims.userId, body.byteLength, DAILY_UPLOAD_BYTES))) {
+      return json({ error: "daily upload limit reached" }, 429);
+    }
     const id = newId(persist);
     await env.MEDIA.put(mediaKey(claims.conversationId, id), body);
     return json({ id });

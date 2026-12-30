@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Dialog } from "radix-ui";
 import { KeyRound, LifeBuoy, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 import {
   changePassphrase,
   createRecoveryCode,
+  deleteAccount,
   recoveryStatus,
 } from "@/lib/client/auth";
 import RecoveryCodeView from "@/components/RecoveryCodeView";
@@ -104,6 +106,14 @@ export default function SecurityCard({
             </button>
           }
         />
+        <DeleteAccountDialog
+          username={username}
+          trigger={
+            <button className="rounded-lg px-3 py-2 text-xs font-semibold text-danger hover:bg-danger/10">
+              Delete account
+            </button>
+          }
+        />
       </div>
     </section>
   );
@@ -189,7 +199,7 @@ function RecoveryDialog({
     try {
       // The status is refreshed only once the code is confirmed as saved:
       // refreshing moves this card, which would close the dialog showing it.
-      setCode(await createRecoveryCode(userId, password));
+      setCode(await createRecoveryCode(userId, username, password));
       setPassword("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not make a code.");
@@ -307,6 +317,72 @@ function PassphraseDialog({
           className="btn-accent rounded-lg px-4 py-2.5 text-sm font-semibold"
         >
           {busy ? "Working…" : "Change passphrase"}
+        </button>
+      </form>
+    </Shell>
+  );
+}
+
+function DeleteAccountDialog({ username, trigger }: { username: string; trigger: ReactNode }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function change(openNow: boolean) {
+    if (busy) return;
+    setOpen(openNow);
+    if (!openNow) {
+      setPassword("");
+      setTyped("");
+      setError(null);
+    }
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await deleteAccount(username, password);
+      // The session is gone: the home page now shows the signed-out landing.
+      router.replace("/");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the account.");
+      setBusy(false);
+    }
+  }
+
+  const confirmed = typed.trim().toLowerCase() === username.toLowerCase();
+  return (
+    <Shell open={open} onOpenChange={change} trigger={trigger} title="Delete account">
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <p className="text-sm leading-relaxed text-muted">
+          This deletes your account, your key backup and recovery copy, and every chat you are in, with
+          the messages, photos, voice notes and files saved for them. The people you talk to lose those
+          chats too. It cannot be undone.
+        </p>
+        <label className="flex flex-col gap-1.5 text-sm text-muted">
+          Type your username, <span className="identifier text-foreground">{username}</span>, to confirm
+          <input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            autoComplete="off"
+            className="field px-3 py-2.5 text-base text-foreground sm:text-sm"
+            required
+          />
+        </label>
+        <PasswordField label="Passphrase" value={password} onChange={setPassword} autoComplete="current-password" />
+        {error && <ErrorLine text={error} />}
+        <button
+          type="submit"
+          disabled={busy || !password || !confirmed}
+          className="rounded-lg bg-danger px-4 py-2.5 text-sm font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
+        >
+          {busy ? "Deleting…" : "Delete my account"}
         </button>
       </form>
     </Shell>

@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { signupSchema } from "@/lib/validation";
 import { createUser, createKeyBackup, getUserByUsername } from "@/lib/users";
 import { hashPassword } from "@/lib/auth-hash";
+import { loginSecretFor } from "@/lib/account-auth";
 import { createSession } from "@/lib/session";
 import { saveRecovery } from "@/lib/recovery";
 import { newId } from "@/lib/ids";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
-  const limit = rateLimit(`signup:${clientIp(req)}`, 5, 60_000);
+  const limit = await rateLimit(`signup:${clientIp(req)}`, 5, 60_000);
   if (!limit.ok) {
     return NextResponse.json(
       { error: "too many attempts, try again shortly" },
@@ -25,14 +26,16 @@ export async function POST(req: Request) {
     );
   }
 
-  const { username, password, publicKey, wrappedKey, recovery } = parsed.data;
+  const { username, loginSecret, password, publicKey, wrappedKey, recovery } = parsed.data;
 
   if (await getUserByUsername(username)) {
     return NextResponse.json({ error: "username taken" }, { status: 409 });
   }
 
   const id = newId();
-  const pwdHash = await hashPassword(password);
+  // The hash of the login secret; a tab from before the change sends the
+  // passphrase, and the login secret is derived from it here.
+  const pwdHash = await hashPassword(await loginSecretFor({ loginSecret, password }, username));
 
   try {
     await createUser({ id, username, publicKey, pwdHash, createdAt: Date.now() });
@@ -42,7 +45,7 @@ export async function POST(req: Request) {
   }
 
   // Store the encrypted key backup (the passphrase-wrapped private key). The
-  // passphrase itself is only hashed above and is not stored.
+  // passphrase itself never reaches this server.
   await createKeyBackup(id, wrappedKey);
 
   // The recovery copy of the key, locked in the browser with the new

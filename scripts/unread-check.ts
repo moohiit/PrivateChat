@@ -1,10 +1,11 @@
 /**
  * Verifies unread counts + the last-message preview via the lobby<-room DO RPC,
  * including what the lobby is allowed to keep:
- *  - saving off: the preview has time, sender and kind, and no ciphertext,
- *    both in the live push and in what a later connection is sent;
- *  - saving on: the ciphertext is kept, and it is replaced or removed when the
- *    message is edited, deleted, cleared or expires;
+ *  - Secure (saving off): the preview has time, sender and kind, and no
+ *    ciphertext, both in the live push and in what a later connection is sent;
+ *  - a request to save shows in both conversation lists until it is answered;
+ *  - Normal (saving on): the ciphertext is kept, and it is replaced or removed
+ *    when the message is edited, deleted, cleared or expires;
  *  - switching saving off strips the ciphertext.
  * Requires `npm run party:dev` (wrangler dev). Run: npx tsx scripts/unread-check.ts
  */
@@ -114,7 +115,10 @@ async function main() {
   );
 
   // Alice opens the room and sends a message while Bob is NOT in the room.
+  // New chats start in Normal; this part is about Secure, so switch first.
   const aRoom = await room(cid, await ticket(A, "alice", cid, B), []);
+  await wait(300);
+  send(aRoom, { type: "mode:secure", clear: false });
   await wait(300);
   send(aRoom, {
     type: "message:send",
@@ -181,6 +185,16 @@ async function main() {
     (await storedPreview(B, "bob", cid)) === undefined,
   );
 
+  // Alice asks to save: both conversation lists show the request.
+  send(aRoom, { type: "mode:request" });
+  await wait(400);
+  const lastSaveReq = (msgs: Msg[]) =>
+    [...msgs].reverse().find((m) => m.type === "conversation:save-request" && m.conversationId === cid) as
+      | { state: string | null }
+      | undefined;
+  check("bob's list shows alice's request to save", lastSaveReq(bMsgs)?.state === "incoming");
+  check("alice's list shows her request as outgoing", lastSaveReq(aMsgs)?.state === "outgoing");
+
   // Both switch saving on: now the ciphertext is kept for the list.
   send(aRoom, { type: "persist:set", on: true });
   send(bRoom, { type: "persist:set", on: true });
@@ -198,6 +212,8 @@ async function main() {
     "saving on: the stored preview carries the ciphertext",
     (await storedPreview(B, "bob", cid))?.ciphertext === "ENC-P2",
   );
+
+  check("accepting clears the request from bob's list", lastSaveReq(bMsgs)?.state === null);
 
   // Edit the previewed message: the preview must show the new text, not the old.
   send(aRoom, { type: "message:edit", id: "p2", ciphertext: "ENC-P2-EDITED", iv: "IV-P2E" });

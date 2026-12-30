@@ -1,5 +1,6 @@
 import {
   Server,
+  getServerByName,
   type Connection,
   type ConnectionContext,
   type WSMessage,
@@ -74,6 +75,29 @@ export class LobbyServer extends Server<Env> {
    * (see party/preview.ts). null = known to have no preview.
    */
   private readonly previews = new Map<string, StoredPreview | null>();
+  /** userId -> people they blocked (durable; loaded for everyone online) */
+  private readonly blocks = new Map<string, PresenceUser[]>();
+
+  private async loadBlocks(userId: string): Promise<PresenceUser[]> {
+    if (!this.blocks.has(userId)) {
+      this.blocks.set(userId, (await this.ctx.storage.get<PresenceUser[]>(`blocks:${userId}`)) ?? []);
+    }
+    return this.blocks.get(userId)!;
+  }
+
+  /** Either of the two blocked the other. Both must have been loaded (see loadBlocks). */
+  private blockedCached(a: string, b: string): boolean {
+    return (
+      (this.blocks.get(a) ?? []).some((u) => u.userId === b) ||
+      (this.blocks.get(b) ?? []).some((u) => u.userId === a)
+    );
+  }
+
+  private async isBlockedPair(a: string, b: string): Promise<boolean> {
+    await this.loadBlocks(a);
+    await this.loadBlocks(b);
+    return this.blockedCached(a, b);
+  }
 
   private async loadContacts(userId: string): Promise<Contact[]> {
     if (!this.contactsLoaded.has(userId)) {
@@ -262,10 +286,118 @@ export class LobbyServer extends Server<Env> {
     await this.pushPreview(conversationId, memberIds, next);
   }
 
-  /** RPC (called from the Worker entry): have these two users connected? */
+  /**
+   * RPC (called from the conversation room): `fromUserId` is asking to start
+   * saving this Secure chat (null = no request pending any more). Kept in
+   * storage so the conversation list can show it on the next visit too.
+   */
+  async setSaveRequest(
+    conversationId: string,
+    memberIds: string[],
+    fromUserId: string | null,
+  ): Promise<void> {
+    const key = `savereq:${conversationId}`;
+    if (fromUserId) await this.ctx.storage.put(key, fromUserId);
+    else await this.ctx.storage.delete(key);
+    for (const uid of memberIds) {
+      this.sendToUser(uid, {
+        type: "conversation:save-request",
+        conversationId,
+        state: fromUserId ? (fromUserId === uid ? "outgoing" : "incoming") : null,
+      });
+    }
+  }
+
+  /**
+   * RPC (media upload): count `bytes` against the user's daily upload quota.
+   * False, and nothing counted, when it would go past `limit` today (UTC).
+   */
+  async takeUploadQuota(userId: string, bytes: number, limit: number): Promise<boolean> {
+    const key = `upload:${userId}`;
+    const day = new Date().toISOString().slice(0, 10);
+    const used = await this.ctx.storage.get<{ day: string; bytes: number }>(key);
+    const today = used && used.day === day ? used.bytes : 0;
+    if (today + bytes > limit) return false;
+    await this.ctx.storage.put(key, { day, bytes: today + bytes });
+    return true;
+  }
+
+  /**
+   * RPC (called from the Worker entry): have these two users connected? A
+   * block either way counts as no, so no room ticket is issued.
+   */
   async isContact(userId: string, peerUserId: string): Promise<boolean> {
     const list = await this.loadContacts(userId);
-    return list.some((c) => c.peerUserId === peerUserId);
+    if (!list.some((c) => c.peerUserId === peerUserId)) return false;
+    return !(await this.isBlockedPair(userId, peerUserId));
+  }
+
+  /** Accepted connection, whether or not either blocked the other. */
+  private async hasContact(userId: string, peerUserId: string): Promise<boolean> {
+    return (await this.loadContacts(userId)).some((c) => c.peerUserId === peerUserId);
+  }
+
+  /**
+   * RPC (called from the Worker entry once the account row is deleted): erase
+   * everything this lobby holds for the account. Each conversation it was in
+   * is purged (stored messages and media) and removed from the other
+   * person's list; they are told why. Returns how many conversations went.
+   */
+  async deleteUser(userId: string): Promise<number> {
+    const contacts = await this.loadContacts(userId);
+    for (const c of contacts) {
+      try {
+        const room = await getServerByName(this.env.Main, c.conversationId);
+        await room.purge();
+      } catch {
+        /* best-effort; R2's lifecycle rule still expires ephemeral media */
+      }
+      const peerList = (await this.loadContacts(c.peerUserId)).filter(
+        (x) => x.conversationId !== c.conversationId,
+      );
+      this.contacts.set(c.peerUserId, peerList);
+      if (peerList.length) await this.ctx.storage.put(`contacts:${c.peerUserId}`, peerList);
+      else await this.ctx.storage.delete(`contacts:${c.peerUserId}`);
+      const peerUnread = await this.loadUnread(c.peerUserId);
+      if (c.conversationId in peerUnread) {
+        delete peerUnread[c.conversationId];
+        await this.ctx.storage.put(`unread:${c.peerUserId}`, peerUnread);
+      }
+      await this.savePreview(c.conversationId, null);
+      await this.ctx.storage.delete(`savereq:${c.conversationId}`);
+      this.sendToUser(c.peerUserId, { type: "presence:offline", userId });
+      await this.deliverOrQueue(c.peerUserId, {
+        type: "conversation:removed",
+        conversationId: c.conversationId,
+        reason: "deleted",
+      });
+    }
+    // Unanswered requests in both directions.
+    for (const r of await this.loadSent(userId)) await this.removeRequest(userId, r.to);
+    for (const r of await this.loadPending(userId)) await this.removeRequest(r.userId, userId);
+
+    await this.ctx.storage.delete([
+      `contacts:${userId}`,
+      `unread:${userId}`,
+      `pending:${userId}`,
+      `sent:${userId}`,
+      `outbox:${userId}`,
+      `visible:${userId}`,
+      `blocks:${userId}`,
+      `upload:${userId}`,
+    ]);
+    for (const cache of [this.pending, this.sent, this.outbox, this.contacts, this.unread]) cache.delete(userId);
+    this.contactsLoaded.delete(userId);
+    this.unreadLoaded.delete(userId);
+    this.blocks.delete(userId);
+
+    const entry = this.online.get(userId);
+    if (entry) {
+      for (const id of entry.conns) this.getConnection(id)?.close(4004, "account deleted");
+      this.online.delete(userId);
+      for (const [otherId] of this.online) this.sendToUser(otherId, { type: "presence:offline", userId });
+    }
+    return contacts.length;
   }
 
   /** RPC (called when a user opens the conversation): zero their unread count. */
@@ -320,6 +452,9 @@ export class LobbyServer extends Server<Env> {
 
     const contacts = await this.loadContacts(userId);
     const contactIds = new Set(contacts.map((c) => c.peerUserId));
+    const myBlocks = await this.loadBlocks(userId);
+    const blockedIds = new Set(myBlocks.map((u) => u.userId));
+    this.send(connection, { type: "blocks:snapshot", blocked: myBlocks });
 
     // Presence snapshot: users who are publicly visible OR already a contact.
     this.send(connection, {
@@ -336,12 +471,15 @@ export class LobbyServer extends Server<Env> {
     const summaries: ConversationSummary[] = [];
     for (const c of contacts) {
       const p = await this.loadPreview(c.conversationId);
+      const asker = await this.ctx.storage.get<string>(`savereq:${c.conversationId}`);
       summaries.push({
         conversationId: c.conversationId,
         peer: { userId: c.peerUserId, username: c.peerUsername },
         unread: unread[c.conversationId] ?? 0,
         preview: p ? toPublicPreview(p) : undefined,
         lastAt: p?.sentAt ?? 0,
+        ...(asker ? { saveRequest: asker === userId ? ("outgoing" as const) : ("incoming" as const) } : {}),
+        ...(blockedIds.has(c.peerUserId) ? { blocked: true } : {}),
       });
     }
     this.send(connection, {
@@ -396,6 +534,68 @@ export class LobbyServer extends Server<Env> {
         return this.handleReject(me, msg.fromUserId);
       case "visibility:set":
         return this.handleVisibility(me, msg.on);
+      case "block:set":
+        return this.handleBlock(me, msg.userId, msg.on === true);
+    }
+  }
+
+  /**
+   * Block or unblock. A block hides presence both ways, drops unanswered
+   * requests between the two, refuses new requests and room tickets (see
+   * isContact) and closes an open chat. The blocked person is not told.
+   */
+  private async handleBlock(me: ConnState, target: unknown, on: boolean) {
+    if (!isUserId(target) || target === me.userId) return;
+    const list = await this.loadBlocks(me.userId);
+    const has = list.some((u) => u.userId === target);
+    if (on === has) {
+      this.sendToUser(me.userId, { type: "blocks:snapshot", blocked: list });
+      return;
+    }
+    const contact = (await this.loadContacts(me.userId)).find((c) => c.peerUserId === target);
+    let next: PresenceUser[];
+    if (on) {
+      const known =
+        contact?.peerUsername ??
+        (await this.loadPending(me.userId)).find((r) => r.userId === target)?.username ??
+        this.online.get(target)?.username ??
+        "";
+      next = [...list, { userId: target, username: known }].slice(-500);
+      await this.removeRequest(target, me.userId);
+      await this.removeRequest(me.userId, target);
+    } else {
+      next = list.filter((u) => u.userId !== target);
+    }
+    this.blocks.set(me.userId, next);
+    if (next.length) await this.ctx.storage.put(`blocks:${me.userId}`, next);
+    else await this.ctx.storage.delete(`blocks:${me.userId}`);
+    this.sendToUser(me.userId, { type: "blocks:snapshot", blocked: next });
+    this.sendToUser(me.userId, {
+      type: "requests:snapshot",
+      incoming: (await this.loadPending(me.userId)).map(toPresenceUser),
+      outgoing: (await this.loadSent(me.userId)).map((r) => r.to),
+    });
+
+    if (on) {
+      // Out of each other's sight, and out of an open chat.
+      this.sendToUser(me.userId, { type: "presence:offline", userId: target });
+      this.sendToUser(target, { type: "presence:offline", userId: me.userId });
+      if (contact) {
+        try {
+          const room = await getServerByName(this.env.Main, contact.conversationId);
+          await room.endSessions();
+        } catch {
+          /* best-effort */
+        }
+      }
+    } else if (!(await this.isBlockedPair(me.userId, target))) {
+      // Visible to each other again, as contacts or by public visibility.
+      const mine = this.online.get(me.userId);
+      const theirs = this.online.get(target);
+      if (mine && theirs) {
+        if (contact || theirs.visible) this.sendToUser(me.userId, { type: "presence:online", user: { userId: target, username: theirs.username } });
+        if (contact || mine.visible) this.sendToUser(target, { type: "presence:online", user: { userId: me.userId, username: me.username } });
+      }
     }
   }
 
@@ -421,7 +621,7 @@ export class LobbyServer extends Server<Env> {
           }
         : { type: "presence:offline", userId: me.userId };
       for (const [otherId] of this.online) {
-        if (otherId !== me.userId && !contactIds.has(otherId)) {
+        if (otherId !== me.userId && !contactIds.has(otherId) && !this.blockedCached(me.userId, otherId)) {
           this.sendToUser(otherId, msg);
         }
       }
@@ -440,10 +640,17 @@ export class LobbyServer extends Server<Env> {
       });
     }
 
+    if (await this.isBlockedPair(me.userId, toUserId)) {
+      return this.sendToUser(me.userId, {
+        type: "error",
+        message: "You can't send a request to this person.",
+      });
+    }
+
     const decision = decideSend({
       from,
       toUserId,
-      alreadyContact: await this.isContact(me.userId, toUserId),
+      alreadyContact: await this.hasContact(me.userId, toUserId),
       theirIncoming: await this.loadPending(toUserId),
       myIncoming: await this.loadPending(me.userId),
       mySent: await this.loadSent(me.userId),
@@ -474,7 +681,7 @@ export class LobbyServer extends Server<Env> {
     const stored = isUserId(fromUserId)
       ? (await this.loadPending(me.userId)).find((r) => r.userId === fromUserId)
       : undefined;
-    if (!stored || !isUserId(fromUserId)) {
+    if (!stored || !isUserId(fromUserId) || (await this.isBlockedPair(me.userId, fromUserId))) {
       return this.sendToUser(me.userId, {
         type: "error",
         message: "That request is no longer available.",
@@ -558,7 +765,7 @@ export class LobbyServer extends Server<Env> {
   /** Online users visible to `userId`: publicly visible OR already a contact. */
   private visibleTo(userId: string, contactIds: Set<string>): PresenceUser[] {
     return [...this.online.entries()]
-      .filter(([id, e]) => id !== userId && (e.visible || contactIds.has(id)))
+      .filter(([id, e]) => id !== userId && (e.visible || contactIds.has(id)) && !this.blockedCached(userId, id))
       .map(([id, e]) => ({ userId: id, username: e.username }));
   }
 
@@ -569,7 +776,7 @@ export class LobbyServer extends Server<Env> {
     msg: LobbyServerMessage,
   ) {
     for (const [otherId] of this.online) {
-      if (otherId === userId) continue;
+      if (otherId === userId || this.blockedCached(userId, otherId)) continue;
       if (visible || contactIds.has(otherId)) this.sendToUser(otherId, msg);
     }
   }

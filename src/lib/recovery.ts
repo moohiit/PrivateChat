@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { ensureAuthVersionColumn } from "./account-auth";
 import type { KeyBackup } from "./users";
 
 /**
@@ -66,9 +67,11 @@ export async function replacePassphrase(
   pwdHash: string,
   backup: KeyBackup,
 ): Promise<void> {
+  await ensureAuthVersionColumn();
   await db.batch(
     [
-      { sql: "UPDATE users SET pwd_hash = ? WHERE id = ?", args: [pwdHash, userId] },
+      // pwdHash is always the hash of a login secret now (version 2).
+      { sql: "UPDATE users SET pwd_hash = ?, auth_version = 2 WHERE id = ?", args: [pwdHash, userId] },
       {
         sql: "INSERT OR REPLACE INTO key_backups (user_id, wrapped, salt, iv) VALUES (?, ?, ?, ?)",
         args: [userId, backup.wrapped, backup.salt, backup.iv],

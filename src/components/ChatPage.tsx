@@ -17,9 +17,23 @@ const BLOCKED: Record<string, string> = {
 /** The chat page: one conversation, found by the id in the URL. */
 export default function ChatPage({ conversationId }: { conversationId: string }) {
   const router = useRouter();
-  const { conversations, convoCrypto, synced, selfUserId } = useLobby();
+  const { conversations, convoCrypto, synced, selfUserId, blocked, setBlocked } = useLobby();
   const convo = conversations.find((c) => c.conversationId === conversationId);
   const status = convo ? convoCrypto[conversationId]?.status : undefined;
+
+  if (convo && blocked.some((u) => u.userId === convo.peer.userId)) {
+    return (
+      <Notice title={`You blocked @${convo.peer.username}`}>
+        Unblock them to open this chat again.{" "}
+        <button
+          onClick={() => setBlocked(convo.peer.userId, false)}
+          className="font-semibold text-accent hover:underline"
+        >
+          Unblock
+        </button>
+      </Notice>
+    );
+  }
 
   if (convo && status === "ready") {
     return (

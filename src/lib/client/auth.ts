@@ -31,6 +31,7 @@ import {
   wrapWithRecoveryCode,
 } from "@/lib/crypto/recovery";
 import type { WrappedPrivateKey } from "@/lib/crypto/keys";
+import { deriveLoginSecret } from "@/lib/crypto/login-secret";
 
 export type AuthResult = {
   userId: string;
@@ -67,6 +68,23 @@ async function postJson(url: string, body: unknown): Promise<Response> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+/**
+ * POST with the login secret. An account from before the login secret answers
+ * 409 once; the same request then goes again with the passphrase added, so the
+ * server can check it one last time and upgrade the account.
+ */
+async function postWithUpgrade(
+  url: string,
+  body: Record<string, unknown>,
+  legacy: Record<string, unknown>,
+): Promise<Response> {
+  const res = await postJson(url, body);
+  if (res.status !== 409) return res;
+  const data = await res.clone().json().catch(() => null);
+  if (!data?.needsPassphrase) return res;
+  return postJson(url, { ...body, ...legacy });
 }
 
 async function errorMessage(res: Response): Promise<string> {
@@ -226,10 +244,9 @@ async function backfillBackup(identity: StoredIdentity): Promise<void> {
  * blob as a backup so other devices can restore it.
  *
  * What leaves the browser: the username, the public key, the wrapped private
- * key and the passphrase itself (the server hashes it for login). The
- * unwrapped private key is never sent. Because the server receives the
- * passphrase in the same request as the wrapped key, it has to be trusted not
- * to keep the passphrase; see "Known limits" in SECURITY.md.
+ * key and the login secret (derived from the passphrase; the server hashes it
+ * for sign-in). The passphrase and the unwrapped private key are never sent,
+ * and the login secret cannot unwrap the key backup.
  */
 export async function signup(
   username: string,
@@ -244,7 +261,7 @@ export async function signup(
 
   const res = await postJson("/api/auth/signup", {
     username,
-    password,
+    loginSecret: await deriveLoginSecret(password, username),
     publicKey: publicKeyBase64,
     wrappedKey: toBase64Blob(wrapped),
     recovery: recovery.body,
@@ -263,17 +280,19 @@ export async function signup(
 }
 
 /**
- * Login: authenticate (the passphrase is sent to the server, which checks it
- * against its Argon2id hash), then unlock the private key. If this device has
- * no local key (new device/browser), restore it from the server's encrypted
- * backup: unwrap with the passphrase, check the public key belongs to it, and
- * only then save it here.
+ * Login: authenticate with the login secret derived from the passphrase (the
+ * server checks it against its Argon2id hash; the passphrase stays here),
+ * then unlock the private key. If this device has no local key (new
+ * device/browser), restore it from the server's encrypted backup: unwrap with
+ * the passphrase, check the public key belongs to it, and only then save it.
+ * An account from before the login secret sends the passphrase one last time.
  */
 export async function login(
   username: string,
   password: string,
 ): Promise<AuthResult & { hasLocalKey: boolean }> {
-  const res = await postJson("/api/auth/login", { username, password });
+  const loginSecret = await deriveLoginSecret(password, username);
+  const res = await postWithUpgrade("/api/auth/login", { username, loginSecret }, { password });
   if (!res.ok) throw new Error(await errorMessage(res));
 
   const { userId } = (await res.json()) as AuthResult;
@@ -421,11 +440,13 @@ export async function recoveryStatus(): Promise<{ enabled: boolean; createdAt: n
  */
 export async function createRecoveryCode(
   userId: string,
+  username: string,
   password: string,
 ): Promise<string> {
   const { privateKey } = await extractableKey(userId, password);
   const recovery = await makeRecovery(privateKey);
-  const res = await postJson("/api/auth/recovery", { password, ...recovery.body });
+  const loginSecret = await deriveLoginSecret(password, username);
+  const res = await postWithUpgrade("/api/auth/recovery", { loginSecret, ...recovery.body }, { password });
   if (!res.ok) {
     throw new Error(res.status === 401 ? "Wrong passphrase." : await errorMessage(res));
   }
@@ -441,11 +462,15 @@ export async function changePassphrase(
 ): Promise<void> {
   const { privateKey, publicKey } = await extractableKey(userId, currentPassword);
   const wrapped = await wrapPrivateKey(privateKey, newPassword);
-  const res = await postJson("/api/auth/passphrase", {
-    currentPassword,
-    password: newPassword,
-    wrappedKey: toBase64Blob(wrapped),
-  });
+  const res = await postWithUpgrade(
+    "/api/auth/passphrase",
+    {
+      currentLoginSecret: await deriveLoginSecret(currentPassword, username),
+      loginSecret: await deriveLoginSecret(newPassword, username),
+      wrappedKey: toBase64Blob(wrapped),
+    },
+    { currentPassword },
+  );
   if (!res.ok) throw new Error(await errorMessage(res));
   await saveIdentity({ userId, username, publicKeyBase64: publicKey, ...wrapped });
 }
@@ -496,7 +521,7 @@ export async function recoverAccount(
   const done = await postJson("/api/auth/recovery/complete", {
     username,
     auth,
-    password: newPassword,
+    loginSecret: await deriveLoginSecret(newPassword, found.username),
     wrappedKey: toBase64Blob(wrapped),
   });
   if (!done.ok) throw new Error(await errorMessage(done));
@@ -511,4 +536,26 @@ export async function recoverAccount(
   setUnlockedKey(unlocked);
   await storeUnwrappedKey(found.userId, unlocked);
   return { userId: found.userId, username: found.username };
+}
+
+/**
+ * Delete the account. The passphrase is checked by the server through its
+ * login secret; then the chat server erases the account's chats (for the
+ * other people too), stored messages and media, and the account is removed.
+ * This device forgets its keys afterwards.
+ */
+export async function deleteAccount(username: string, password: string): Promise<void> {
+  const loginSecret = await deriveLoginSecret(password, username);
+  const send = (body: Record<string, unknown>) =>
+    fetch("/api/auth/account", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  let res = await send({ loginSecret });
+  if (res.status === 409) res = await send({ loginSecret, password });
+  if (!res.ok) throw new Error(res.status === 401 ? "Wrong passphrase." : await errorMessage(res));
+  clearUnlockedKey();
+  clearConversationKeys();
+  await clearUnwrappedKeys();
 }

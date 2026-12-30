@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { ensureAuthVersionColumn } from "./account-auth";
 
 /**
  * Account registry access: the `users` table (username, public key, passphrase
@@ -15,6 +16,8 @@ export type UserRow = {
   created_at: number;
   display_name: string | null;
   avatar: string | null;
+  /** 1 = pwd_hash hashes the passphrase (older accounts); 2 = it hashes the login secret. */
+  auth_version?: number;
 };
 
 export type PublicUser = {
@@ -85,10 +88,26 @@ export async function createUser(input: {
   pwdHash: string;
   createdAt: number;
 }): Promise<void> {
+  // New accounts store the hash of the login secret (version 2).
+  await ensureAuthVersionColumn();
   await db.execute({
-    sql: "INSERT INTO users (id, username, public_key, pwd_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+    sql: "INSERT INTO users (id, username, public_key, pwd_hash, created_at, auth_version) VALUES (?, ?, ?, ?, ?, 2)",
     args: [input.id, input.username, input.publicKey, input.pwdHash, input.createdAt],
   });
+}
+
+/** Remove the account row and everything keyed to it in this database. */
+export async function deleteUserRows(userId: string): Promise<void> {
+  const statements = [
+    { sql: "DELETE FROM key_backups WHERE user_id = ?", args: [userId] },
+    { sql: "DELETE FROM users WHERE id = ?", args: [userId] },
+  ];
+  try {
+    await db.execute({ sql: "DELETE FROM recovery_keys WHERE user_id = ?", args: [userId] });
+  } catch {
+    /* the table is created on first use; no table, no row */
+  }
+  await db.batch(statements, "write");
 }
 
 export type KeyBackup = { wrapped: string; salt: string; iv: string };

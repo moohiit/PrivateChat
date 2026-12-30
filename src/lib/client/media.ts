@@ -75,10 +75,15 @@ async function uploadEncrypted(
   if (!key) throw new Error("conversation key unavailable");
   const { ciphertext, iv } = await encryptBytes(key, bytes);
   const token = await conversationTicket(peerUserId);
+  // The Worker decides whether the object is kept from the chat's mode; the
+  // persist parameter only matters to Workers from before that change.
   const res = await fetch(
     `${mediaBase()}/media?token=${encodeURIComponent(token)}&persist=${persist ? 1 : 0}`,
     { method: "POST", body: ciphertext as BodyInit },
   );
+  if (res.status === 429) {
+    throw new Error("You've reached today's upload limit (200 MB). Try again tomorrow.");
+  }
   if (!res.ok) throw new Error("upload failed");
   const { id } = (await res.json()) as { id: string };
   return { id, iv };

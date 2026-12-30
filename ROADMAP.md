@@ -10,8 +10,9 @@ serverless** with realtime on a **Cloudflare Worker** (Durable Objects via Party
 > (section 4). The early sections record decisions as they were made, including the
 > original plan to host realtime on PartyKit. For what the code does today, and for its
 > limits, read [README.md](README.md) and [SECURITY.md](SECURITY.md). In particular the
-> project was first described as "zero-knowledge"; that wording has been dropped,
-> because the server receives the passphrase at sign-in (see SECURITY.md, Known limits).
+> project was first described as "zero-knowledge"; that wording has been dropped. Since
+> December 2026 the server no longer receives the passphrase (a login secret is sent),
+> but it still sees metadata (see SECURITY.md).
 
 ---
 
@@ -263,19 +264,22 @@ approach so the server never sees plaintext.
 - [ ] ⚠️ **Push notifications (Web Push)** + installable **PWA** — notify "new message" without content.
 
 ### 🟣 Production hardening
-- [ ] **Keep the passphrase away from the server**: derive a login secret and a separate
-      wrapping key in the browser; re-wrap existing accounts at next sign-in. Highest
-      priority; see SECURITY.md, Known limits 1.
+- [x] **Keep the passphrase away from the server**: the browser sends a login secret
+      (PBKDF2, salted with the username) and wraps the key separately; older accounts are
+      upgraded at their next sign-in. Verified by `scripts/login-secret-check.ts` and
+      `scripts/account-api-check.ts`.
 - [ ] **Bind ciphertext to its context**: message id, sender and conversation id as
       AES-GCM additional data.
 - [ ] **Encrypt file name, type and size** along with the bytes.
-- [ ] **Persist pending requests** and queued notices in Durable Object storage.
-- [ ] **Hibernate idle sockets** so open tabs do not use up the Durable Object quota.
-- [ ] **Upload quota** per user; check the saving flag against the room, not the request.
-- [ ] Distributed **rate limiting** via Upstash Redis (current limiter is per-instance).
-- [ ] **Account & device management**: revoke sessions, "log out everywhere", delete account
-      (wipes Turso rows + R2 objects).
-- [ ] **Block / report** a user.
+- [x] **Persist pending requests** and queued notices in Durable Object storage.
+- [x] **Close idle sockets**: a Normal chat or the lobby in a background tab lets go of its
+      connection after 10 minutes and reconnects when shown. (Hibernation still open.)
+- [x] **Upload quota** per user (200 MB a day); whether media is kept follows the room's mode.
+- [x] Shared **rate limiting** (counts in Turso, so every instance sees them).
+- [x] **Delete account** (Turso rows, every conversation's storage and R2 objects).
+      Still open: revoke sessions, "log out everywhere".
+- [x] **Block** a user (report still open). Verified by `scripts/block-delete-check.ts`.
+- [x] **Normal and Secure chats** with a save request the other person accepts; a page per chat.
 - [x] **CI**: lint, both type checks, a production build and the standalone checks
       (`npm test`) run on every push and pull request.
 - [ ] Run the realtime checks (`npm run test:realtime`) in CI against `wrangler dev`.

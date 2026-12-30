@@ -1,5 +1,9 @@
 /**
- * Phase 6 verification: persistence toggle + ciphertext-only history + clear.
+ * Chat modes + ciphertext-only history + clear. A new conversation starts in
+ * Normal (history kept); Secure stores nothing; going back to Normal needs the
+ * other person to accept; going Secure can clear or keep what is saved; the
+ * pre-modes "persist:set" still works for old clients; malformed media
+ * references are refused.
  * Requires `npm run party:dev` (wrangler dev).
  * Run: npx tsx scripts/persistence-check.ts
  */
@@ -85,26 +89,54 @@ async function main() {
   const bob = await open(cid, await ticket(B, "bob", cid, A), bMsgs);
   await wait(400);
 
-  // 1) only alice opts in -> effective stays false.
-  send(alice, { type: "persist:set", on: true });
+  const lastMode = (msgs: Msg[]) =>
+    [...msgs].reverse().find((m) => m.type === "mode:state") as
+      | { mode?: string; request?: { from: string }; declined?: { by: string } }
+      | undefined;
+
+  // 0) a brand-new conversation starts in Normal, for both.
+  check("a new conversation starts in Normal", lastMode(aMsgs)?.mode === "normal" && lastMode(bMsgs)?.mode === "normal");
+
+  // 1) alice goes Secure (keeping history): nothing new is stored.
+  send(alice, { type: "mode:secure", clear: false });
   await wait(300);
+  check("going Secure switches both members", lastMode(aMsgs)?.mode === "secure" && lastMode(bMsgs)?.mode === "secure");
   const aEff1 = [...aMsgs]
     .reverse()
     .find((m) => m.type === "persist:state") as { effective?: boolean } | undefined;
-  check("effective persistence false until both opt in", aEff1?.effective === false);
+  check("old clients see saving off", aEff1?.effective === false);
 
   // message while NOT persisting -> must not be stored.
   const m1 = await encryptMessage(aliceKey, "ephemeral one");
   send(alice, { type: "message:send", id: "m1", ...m1, sentAt: 1 });
   await wait(300);
 
-  // 2) bob opts in -> effective true.
-  send(bob, { type: "persist:set", on: true });
+  // 2) alice asks to save; bob sees the request and declines.
+  send(alice, { type: "mode:request" });
   await wait(300);
+  check("bob sees alice's request to save", lastMode(bMsgs)?.request?.from === A && lastMode(bMsgs)?.mode === "secure");
+  send(alice, { type: "mode:respond", accept: true });
+  await wait(200);
+  check("the asker cannot accept their own request", lastMode(bMsgs)?.mode === "secure");
+  send(bob, { type: "mode:respond", accept: false });
+  await wait(300);
+  check("a decline keeps Secure and tells alice", lastMode(aMsgs)?.mode === "secure" && lastMode(aMsgs)?.declined?.by === B && !lastMode(aMsgs)?.request);
+
+  // alice asks again; bob accepts -> Normal.
+  send(alice, { type: "mode:request" });
+  await wait(200);
+  send(bob, { type: "mode:respond", accept: true });
+  await wait(300);
+  check("accepting switches to Normal", lastMode(aMsgs)?.mode === "normal" && lastMode(bMsgs)?.mode === "normal");
   const bEff = [...bMsgs]
     .reverse()
     .find((m) => m.type === "persist:state") as { effective?: boolean } | undefined;
-  check("effective persistence true once both opt in", bEff?.effective === true);
+  check("old clients see saving on", bEff?.effective === true);
+
+  // A malformed media reference is refused (not relayed, not stored).
+  send(alice, { type: "message:send", id: "bad-media", media: { id: "../../etc", iv: "x", mime: "image/webp", size: 1 }, sentAt: 3 });
+  await wait(300);
+  check("a malformed media reference is not relayed", !bMsgs.some((m) => m.type === "message:relay" && m.id === "bad-media"));
 
   // message while persisting -> stored.
   const m2 = await encryptMessage(aliceKey, "remembered two");
@@ -148,10 +180,32 @@ async function main() {
   const hist2 = lastHistory(dMsgs);
   check("history is empty after clear", (hist2?.messages ?? []).length === 0);
 
+  // 5) going Secure with "clear" deletes what is saved, for both.
+  const m3 = await encryptMessage(aliceKey, "saved three");
+  send(alice, { type: "message:send", id: "m3", ...m3, sentAt: 4 });
+  await wait(300);
+  const clearedBefore = bMsgs.filter((m) => m.type === "history:cleared").length;
+  send(bob, { type: "mode:secure", clear: true });
+  await wait(400);
+  check("going Secure with clear tells both screens", bMsgs.filter((m) => m.type === "history:cleared").length > clearedBefore);
+  const eMsgs: Msg[] = [];
+  const alice4 = await open(cid, await ticket(A, "alice", cid, B), eMsgs);
+  await wait(400);
+  check("…and nothing saved is left", (lastHistory(eMsgs)?.messages ?? []).length === 0 && lastMode(eMsgs)?.mode === "secure");
+
+  // 6) old clients: "persist:set on" from both while Secure = back to Normal.
+  send(alice, { type: "persist:set", on: true });
+  await wait(200);
+  check("old client asking to save makes a request", lastMode(bMsgs)?.request?.from === A);
+  send(bob, { type: "persist:set", on: true });
+  await wait(300);
+  check("the other old client saying yes switches to Normal", lastMode(aMsgs)?.mode === "normal");
+
   alice.close();
   bob.close();
   alice2.close();
   alice3.close();
+  alice4.close();
   await wait(200);
 
   console.log(`\n${pass} passed, ${fail} failed`);

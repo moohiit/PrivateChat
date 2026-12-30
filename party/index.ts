@@ -3,6 +3,7 @@ import {
   verifyConnectToken,
   verifyContactCheckToken,
   verifyConversationTicket,
+  verifyDeleteUserToken,
 } from "./auth";
 import { handleMedia } from "./media";
 import type { Env } from "./env";
@@ -46,6 +47,25 @@ async function contactCheck(request: Request, env: Env): Promise<Response> {
   return json({ contact });
 }
 
+/**
+ * POST /internal/delete-user: the Next.js API deleted an account. The lobby
+ * erases the account's contacts, requests and lists, and every conversation it
+ * was in (stored messages and media) is removed for the other person too.
+ */
+async function deleteUser(request: Request, env: Env): Promise<Response> {
+  const header = request.headers.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  let claims;
+  try {
+    claims = await verifyDeleteUserToken(token, env.JWT_SECRET);
+  } catch {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const lobby = await getServerByName(env.Lobby, "main");
+  const removed = await lobby.deleteUser(claims.userId);
+  return json({ ok: true, conversations: removed });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
@@ -53,6 +73,9 @@ export default {
     if (pathname === "/health" && request.method === "GET") return health();
     if (pathname === "/internal/contact" && request.method === "GET") {
       return contactCheck(request, env);
+    }
+    if (pathname === "/internal/delete-user" && request.method === "POST") {
+      return deleteUser(request, env);
     }
 
     // Encrypted media (R2) endpoints — handled before realtime routing.
