@@ -4,21 +4,28 @@ import { useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import { Minus, Plus, Timer } from "lucide-react";
 import TimerDial from "./TimerDial";
+import Roll from "./Roll";
 import {
+  MAX_SECONDS,
+  MIN_SECONDS,
   SCALES,
-  UNIT_ORDER,
-  changeUnit,
   formatDial,
   formatDuration,
   fromTtl,
-  snap,
+  readout,
+  stepBy,
   toTtl,
-  type DialValue,
 } from "@/lib/duration";
 
 /**
  * The "Custom" disappearing timer: a button in the timer bar that opens a
- * circular dial. Nothing is changed until Apply; Apply hands the duration to
+ * circular dial. The dial is one continuous control from 5 seconds to 30 days:
+ * it rolls from seconds into minutes, hours and days by itself as it turns, so
+ * there is no unit to pick. The picker holds a single value, in seconds, and
+ * the number, unit and dial are all derived from it.
+ *
+ * Nothing is changed until Apply (crossing into another unit only changes the
+ * selection); Apply hands the duration to
  * the conversation's existing timer setting (the same call the Off/1h/24h/7d
  * buttons make), and the button then shows the timer the server confirmed,
  * so it can never disagree with the saved state.
@@ -61,7 +68,8 @@ export default function TimerPicker({
   onApply: (ttl: number) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [dial, setDial] = useState<DialValue>(() => fromTtl(current));
+  /** The selection, in seconds, and which way it last moved (for the readout's roll). */
+  const [sel, setSel] = useState(() => ({ seconds: fromTtl(current), dir: 1 }));
   /** Width when open beside the chat panel; null = open at the button. */
   const [besideWidth, setBesideWidth] = useState<number | null>(null);
   const beside = besideWidth !== null;
@@ -95,17 +103,21 @@ export default function TimerPicker({
   function onOpenChange(next: boolean) {
     // Each opening starts from the saved timer, so Cancel leaves no trace.
     if (next) {
-      setDial(fromTtl(current));
+      setSel({ seconds: fromTtl(current), dir: 1 });
       setBesideWidth(roomBeside());
     }
     setOpen(next);
   }
 
-  const s = SCALES[dial.unit];
-  const ttl = toTtl(dial);
+  const { value, unit } = readout(sel.seconds);
+  const ttl = toTtl(sel.seconds);
 
-  function nudge(by: number) {
-    setDial((d) => ({ ...d, value: snap(d.unit, d.value + by) }));
+  function select(seconds: number) {
+    setSel((prev) =>
+      seconds === prev.seconds
+        ? prev
+        : { seconds, dir: seconds > prev.seconds ? 1 : -1 },
+    );
   }
 
   function apply() {
@@ -144,66 +156,50 @@ export default function TimerPicker({
           style={beside ? { width: besideWidth } : undefined}
           className="timer-pop z-50 flex w-[min(18.5rem,calc(100vw-1.5rem))] flex-col gap-3.5 rounded-2xl border border-border-strong bg-bg-elevated p-4 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.7)]"
         >
-          {/* Readout */}
-          <div className="flex flex-col items-center gap-0.5 pt-0.5">
+          {/* Readout: the number and the unit it is in, each rolling on change */}
+          <div className="flex flex-col items-center gap-1 pt-0.5">
             <span className="text-[0.65rem] font-medium uppercase tracking-[0.14em] text-faint">
               Disappears after seen
+              {/* the ends of the range: the dial stops here rather than wrapping */}
+              {sel.seconds === MAX_SECONDS && " · longest"}
+              {sel.seconds === MIN_SECONDS && " · shortest"}
             </span>
-            <output
-              aria-live="polite"
-              className="text-2xl font-semibold tracking-tight tabular-nums text-foreground"
-            >
-              {formatDial(dial)}
+            <output aria-live="polite" className="flex h-10 items-baseline justify-center gap-1.5">
+              <span className="sr-only">{formatDial(sel.seconds)}</span>
+              <Roll
+                text={String(value)}
+                dir={sel.dir}
+                ms={200}
+                hidden
+                className="text-[2.15rem] font-semibold leading-none tracking-tight tabular-nums text-foreground"
+              />
+              <Roll
+                text={SCALES[unit].short}
+                dir={sel.dir}
+                ms={240}
+                hidden
+                className="text-xs font-semibold uppercase tracking-[0.16em] text-accent"
+              />
             </output>
-          </div>
-
-          {/* Scale */}
-          <div
-            role="radiogroup"
-            aria-label="Dial scale"
-            className="grid grid-cols-4 gap-0.5 rounded-lg border border-border-soft bg-surface p-0.5"
-          >
-            {UNIT_ORDER.map((u) => {
-              const on = dial.unit === u;
-              return (
-                <button
-                  key={u}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => setDial((d) => changeUnit(d, u))}
-                  className={`rounded-md py-1 text-xs transition-colors ${
-                    on
-                      ? "bg-surface-strong font-semibold text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]"
-                      : "text-muted hover:text-foreground"
-                  }`}
-                >
-                  {SCALES[u].label}
-                </button>
-              );
-            })}
           </div>
 
           {/* Dial, with step buttons as the non-drag alternative */}
           <div className="relative">
-            <TimerDial
-              dial={dial}
-              onChange={(value) => setDial((d) => ({ ...d, value }))}
-            />
+            <TimerDial seconds={sel.seconds} onChange={select} />
             <button
               type="button"
-              onClick={() => nudge(-s.step)}
-              disabled={dial.value <= s.min}
-              aria-label={`Decrease by ${s.step} ${s.step === 1 ? s.word : `${s.word}s`}`}
+              onClick={() => select(stepBy(sel.seconds, -1))}
+              disabled={sel.seconds <= MIN_SECONDS}
+              aria-label="Shorter"
               className="btn-ghost absolute bottom-0 left-0 grid h-8 w-8 place-items-center rounded-full disabled:opacity-30"
             >
               <Minus className="h-4 w-4" aria-hidden />
             </button>
             <button
               type="button"
-              onClick={() => nudge(s.step)}
-              disabled={dial.value >= s.max}
-              aria-label={`Increase by ${s.step} ${s.step === 1 ? s.word : `${s.word}s`}`}
+              onClick={() => select(stepBy(sel.seconds, 1))}
+              disabled={sel.seconds >= MAX_SECONDS}
+              aria-label="Longer"
               className="btn-ghost absolute bottom-0 right-0 grid h-8 w-8 place-items-center rounded-full disabled:opacity-30"
             >
               <Plus className="h-4 w-4" aria-hidden />

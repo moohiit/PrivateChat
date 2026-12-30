@@ -2,24 +2,40 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import {
+  MAX_POSITION,
+  MIN_POSITION,
+  MAX_SECONDS,
+  MIN_SECONDS,
   SCALES,
-  angleFor,
-  continueDrag,
+  UNIT_ORDER,
+  angleDelta,
   formatDial,
-  snap,
-  valueAt,
-  type DialValue,
+  lapOf,
+  positionForPress,
+  positionOf,
+  settle,
+  stepBy,
+  unitOf,
+  type DialUnit,
 } from "@/lib/duration";
 
 /**
- * The circular timer dial: radial ticks, numbers, an accent sector that grows
- * clockwise from 12 o'clock, and a knob on its edge. Click or drag (mouse,
- * touch, pen) to pick a value; it is also a keyboard slider.
+ * The circular timer dial: one continuous instrument that turns through four
+ * laps, seconds -> minutes -> hours -> days (see src/lib/duration.ts). Turning
+ * past 12 o'clock rolls into the next unit and the same drag carries on;
+ * turning back rolls back. Click or drag (mouse, touch, pen); it is also a
+ * keyboard slider.
  *
- * The value is always a snapped step. While dragging, the sector follows the
- * pointer exactly and the value snaps under it; on release, and whenever the
- * value changes another way, the sector eases to the snapped position. That
- * easing runs only on a change; nothing animates while the dial is idle.
+ * What is drawn:
+ *  - the scale (ticks and numbers) of the unit showing; when the unit changes
+ *    the old scale turns away and fades while the new one turns in;
+ *  - an accent sector from 12 o'clock to the hand, over a faint full disc once
+ *    a lap has been completed, so rolling over never looks like a reset;
+ *  - a hand and knob, which follow the pointer while dragging and otherwise
+ *    ease to the selected value (the ease runs only on a change).
+ *
+ * The drawn angle is kept "unwrapped" (lap * 360 + angle), so easing from
+ * 59 s to 1 min moves forward through 12 o'clock rather than all the way back.
  */
 
 const SIZE = 200;
@@ -29,6 +45,13 @@ const R_LABEL = 84;
 const R_TICK = 74;
 const R_SECTOR = 62;
 const R_CENTER = 19;
+/** Ease time for the hand and sector when the value changes. */
+const EASE_MS = 260;
+/**
+ * A drag may run this far past either end of the range before the pointer and
+ * the hand part company, so a small overshoot at 30 days comes straight back.
+ */
+const OVERSHOOT = 90;
 
 /** Point at `angle` degrees clockwise from 12 o'clock, radius `r`. */
 function polar(angle: number, r: number): [number, number] {
@@ -49,17 +72,25 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-/** Ticks and numbers depend only on the scale, so they render once per unit. */
-const Scale = memo(function Scale({ unit }: { unit: DialValue["unit"] }) {
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** The range of drawn positions that belong to a value's lap. */
+function lapRange(seconds: number): [number, number] {
+  const lap = lapOf(seconds);
+  return [Math.max(MIN_POSITION, lap * 360), Math.min(MAX_POSITION, lap * 360 + 360)];
+}
+
+/** Ticks and numbers depend only on the unit, so they render once per unit. */
+const Scale = memo(function Scale({ unit }: { unit: DialUnit }) {
   const s = SCALES[unit];
   const ticks = [];
   const labels = [];
   for (let i = 0; i < s.ticks; i++) {
-    const v = (i * s.max) / s.ticks;
+    const v = (i * s.lap) / s.ticks;
     const angle = (i / s.ticks) * 360;
     const major = v % s.labelEvery === 0;
     const [x1, y1] = polar(angle, R_TICK);
-    const [x2, y2] = polar(angle, R_TICK - (major ? 9 : 4.5));
+    const [x2, y2] = polar(angle, R_TICK - (i === 0 ? 11 : major ? 9 : 4.5));
     ticks.push(
       <line
         key={i}
@@ -67,8 +98,8 @@ const Scale = memo(function Scale({ unit }: { unit: DialValue["unit"] }) {
         y1={y1}
         x2={x2}
         y2={y2}
-        className={major ? "stroke-foreground" : "stroke-foreground/35"}
-        strokeWidth={major ? 1.6 : 1}
+        className={i === 0 ? "stroke-accent" : major ? "stroke-foreground" : "stroke-foreground/35"}
+        strokeWidth={i === 0 ? 2 : major ? 1.6 : 1}
         strokeLinecap="round"
       />,
     );
@@ -81,52 +112,71 @@ const Scale = memo(function Scale({ unit }: { unit: DialValue["unit"] }) {
           y={ly}
           textAnchor="middle"
           dominantBaseline="central"
-          className="fill-muted text-[9.5px] font-medium tabular-nums"
+          className={`text-[9.5px] tabular-nums ${
+            i === 0 ? "fill-accent font-semibold" : "fill-muted font-medium"
+          }`}
         >
-          {v}
+          {/* 12 o'clock is where this lap hands over to the next unit */}
+          {i === 0 ? s.top : v}
         </text>,
       );
     }
   }
   return (
-    <g aria-hidden>
+    <>
       {ticks}
       {labels}
-    </g>
+    </>
   );
 });
 
 export default function TimerDial({
-  dial,
+  seconds,
   onChange,
 }: {
-  dial: DialValue;
-  onChange: (value: number) => void;
+  /** The selected duration, a value from the duration ladder. */
+  seconds: number;
+  onChange: (seconds: number) => void;
 }) {
-  const s = SCALES[dial.unit];
-  const target = angleFor(dial);
-  const minAngle = angleFor({ unit: dial.unit, value: s.min });
+  const target = positionOf(seconds);
+  const unit = unitOf(seconds);
 
-  /** The angle the sector is drawn at (eases toward `target`). */
+  /** The position the hand and sector are drawn at (eases toward `target`). */
   const [shown, setShown] = useState(target);
   const [dragging, setDragging] = useState(false);
+  /**
+   * The unit showing and the one before it, so the old scale can turn away
+   * while the new one turns in. `n` keys the animation so a quick back-and-
+   * forth restarts it rather than stacking.
+   */
+  const [scales, setScales] = useState({ cur: unit, prev: null as DialUnit | null, dir: 1, n: 0 });
+  if (scales.cur !== unit) {
+    setScales({
+      cur: unit,
+      prev: scales.cur,
+      dir: UNIT_ORDER.indexOf(unit) > UNIT_ORDER.indexOf(scales.cur) ? 1 : -1,
+      n: scales.n + 1,
+    });
+  }
+
   const svgRef = useRef<SVGSVGElement>(null);
-  const lastRaw = useRef(target);
   const shownRef = useRef(target);
   const frame = useRef<number | null>(null);
+  /** Drag state, in refs so rapid pointer events never read stale values. */
+  const drag = useRef({ raw: 0, lastAngle: 0, value: seconds });
 
   useEffect(() => {
     shownRef.current = shown;
   }, [shown]);
 
-  // Ease the sector to the snapped value whenever it changes (not mid-drag).
+  // Ease the hand and sector to the selected value whenever it changes (not mid-drag).
   useEffect(() => {
     if (dragging) return;
     if (frame.current) cancelAnimationFrame(frame.current);
     const from = shownRef.current;
     if (Math.abs(from - target) < 0.01) return;
-    // With reduced motion the sector moves in a single frame.
-    const duration = prefersReducedMotion() ? 0 : 220;
+    // With reduced motion the hand moves in a single frame.
+    const duration = prefersReducedMotion() ? 0 : EASE_MS;
     const start = performance.now();
     const tick = (now: number) => {
       const t = duration ? Math.min(1, (now - start) / duration) : 1;
@@ -141,7 +191,7 @@ export default function TimerDial({
     };
   }, [target, dragging]);
 
-  /** Pointer position → [angle clockwise from 12, distance from centre] in SVG units. */
+  /** Pointer position -> [angle clockwise from 12, distance from centre] in SVG units. */
   function locate(e: React.PointerEvent): [number, number] | null {
     const svg = svgRef.current;
     if (!svg) return null;
@@ -153,12 +203,18 @@ export default function TimerDial({
     return [angle, Math.hypot(x, y)];
   }
 
-  function apply(raw: number) {
-    const clamped = Math.max(minAngle, Math.min(360, raw));
-    lastRaw.current = raw;
-    setShown(clamped);
-    const v = valueAt(dial.unit, clamped);
-    if (v !== dial.value) onChange(v);
+  /** Move to drag position `raw`: pick the value, draw the hand within its lap. */
+  function follow(raw: number) {
+    const d = drag.current;
+    d.raw = clamp(raw, -OVERSHOOT, MAX_POSITION + OVERSHOOT);
+    const p = clamp(d.raw, 0, MAX_POSITION);
+    const next = settle(d.value, p);
+    if (next !== d.value) {
+      d.value = next;
+      onChange(next);
+    }
+    const [lo, hi] = lapRange(next);
+    setShown(clamp(p, lo, hi));
   }
 
   function onPointerDown(e: React.PointerEvent<SVGSVGElement>) {
@@ -168,15 +224,20 @@ export default function TimerDial({
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     if (frame.current) cancelAnimationFrame(frame.current);
+    drag.current = { raw: 0, lastAngle: hit[0], value: seconds };
     setDragging(true);
-    // A press near 12 o'clock means "the start", not "the end".
-    apply(hit[0] > 355 ? 0 : hit[0]);
+    follow(positionForPress(seconds, hit[0]));
   }
 
   function onPointerMove(e: React.PointerEvent<SVGSVGElement>) {
     if (!dragging) return;
     const hit = locate(e);
-    if (hit) apply(continueDrag(lastRaw.current, hit[0]));
+    if (!hit) return;
+    const d = drag.current;
+    // The short way round, so crossing 12 o'clock is a small step, not a lap.
+    const delta = angleDelta(d.lastAngle, hit[0]);
+    d.lastAngle = hit[0];
+    follow(d.raw + delta);
   }
 
   function endDrag(e: React.PointerEvent<SVGSVGElement>) {
@@ -184,41 +245,46 @@ export default function TimerDial({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    setDragging(false); // the effect eases the sector onto the snapped value
+    setDragging(false); // the effect eases the hand onto the selected value
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
-    const big = s.step * (dial.unit === "hours" ? 3 : 5);
-    const next: Record<string, number> = {
-      ArrowUp: dial.value + s.step,
-      ArrowRight: dial.value + s.step,
-      ArrowDown: dial.value - s.step,
-      ArrowLeft: dial.value - s.step,
-      PageUp: dial.value + big,
-      PageDown: dial.value - big,
-      Home: s.min,
-      End: s.max,
+    const by: Record<string, number> = {
+      ArrowUp: 1,
+      ArrowRight: 1,
+      ArrowDown: -1,
+      ArrowLeft: -1,
+      PageUp: 5,
+      PageDown: -5,
     };
-    if (!(e.key in next)) return;
+    let next: number;
+    if (e.key === "Home") next = MIN_SECONDS;
+    else if (e.key === "End") next = MAX_SECONDS;
+    else if (e.key in by) next = stepBy(seconds, by[e.key]);
+    else return;
     e.preventDefault();
-    const v = snap(dial.unit, next[e.key]);
-    if (v !== dial.value) onChange(v);
+    if (next !== seconds) onChange(next);
   }
 
-  const knob = polar(Math.max(shown, 0.001), R_SECTOR);
-  const hand = polar(shown, R_SECTOR - 10);
+  const lapStart = lapOf(seconds) * 360;
+  /** How much of this lap the sector covers, 0..360. */
+  const sector = clamp(shown - lapStart, 0, 360);
+  /** Where the hand points; it runs on smoothly through 12 o'clock. */
+  const handAngle = ((shown % 360) + 360) % 360;
+  const knob = polar(handAngle, R_SECTOR);
+  const hand = polar(handAngle, R_SECTOR - 10);
 
   return (
     <div
       role="slider"
       tabIndex={0}
-      aria-label={`Timer, in ${dial.unit}`}
-      aria-valuemin={s.min}
-      aria-valuemax={s.max}
-      aria-valuenow={dial.value}
-      aria-valuetext={formatDial(dial)}
+      aria-label="Timer duration"
+      aria-valuemin={MIN_SECONDS}
+      aria-valuemax={MAX_SECONDS}
+      aria-valuenow={seconds}
+      aria-valuetext={formatDial(seconds)}
       onKeyDown={onKeyDown}
-      className="timer-dial-focus mx-auto aspect-square w-[min(100%,13.25rem,64vw,36vh)] rounded-full"
+      className="timer-dial-focus mx-auto aspect-square w-[min(100%,13.75rem,66vw,40vh)] rounded-full"
     >
       <svg
         ref={svgRef}
@@ -241,15 +307,44 @@ export default function TimerDial({
         {/* Face */}
         <circle cx={C} cy={C} r={R_FACE} fill="url(#timer-face)" className="stroke-border-strong" strokeWidth={1} />
 
-        <Scale unit={dial.unit} />
+        {/* Scale: the outgoing unit turns away while the new one turns in */}
+        <g aria-hidden>
+          {scales.prev && (
+            <g
+              key={`out-${scales.n}`}
+              className="timer-scale timer-scale-out"
+              data-dir={scales.dir}
+              onAnimationEnd={() =>
+                setScales((x) => (x.n === scales.n ? { ...x, prev: null } : x))
+              }
+            >
+              <Scale unit={scales.prev} />
+            </g>
+          )}
+          <g
+            key={`in-${scales.n}`}
+            className={scales.n ? "timer-scale timer-scale-in" : "timer-scale"}
+            data-dir={scales.dir}
+          >
+            <Scale unit={scales.cur} />
+          </g>
+        </g>
 
-        {/* Track + sector */}
+        {/* Track, completed lap, sector */}
         <circle cx={C} cy={C} r={R_SECTOR} className="fill-foreground/[0.04]" />
-        {shown > 0.01 &&
-          (shown >= 359.99 ? (
+        <circle
+          cx={C}
+          cy={C}
+          r={R_SECTOR}
+          className="fill-accent"
+          opacity={lapStart > 0 ? 0.2 : 0}
+          style={{ transition: "opacity 240ms ease-out" }}
+        />
+        {sector > 0.01 &&
+          (sector >= 359.99 ? (
             <circle cx={C} cy={C} r={R_SECTOR} className="fill-accent" opacity={0.92} />
           ) : (
-            <path d={sectorPath(shown)} className="fill-accent" opacity={0.92} />
+            <path d={sectorPath(sector)} className="fill-accent" opacity={0.92} />
           ))}
 
         {/* Hand + knob */}
