@@ -1,11 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import { Minus, Plus, Timer } from "lucide-react";
 import TimerDial from "./TimerDial";
 import {
-  PICKER_PRESETS,
   SCALES,
   UNIT_ORDER,
   changeUnit,
@@ -19,15 +18,33 @@ import {
 
 /**
  * The "Custom" disappearing timer: a button in the timer bar that opens a
- * circular dial anchored to it. Nothing is changed until Apply; Apply hands
- * the duration to the conversation's existing timer setting (the same call
- * the Off/1h/24h/7d buttons make), and the button then shows the timer the
- * server confirmed, so it can never disagree with the saved state.
+ * circular dial. Nothing is changed until Apply; Apply hands the duration to
+ * the conversation's existing timer setting (the same call the Off/1h/24h/7d
+ * buttons make), and the button then shows the timer the server confirmed,
+ * so it can never disagree with the saved state.
  *
- * Placement is Radix Popover (Floating UI underneath): above the button when
- * there is room, else below, shifted to stay inside the viewport. It closes on
- * Escape, outside click, Cancel and Apply.
+ * Placement (Radix Popover, Floating UI underneath):
+ *  - When the window has room beside the chat panel, the picker opens there,
+ *    just outside the panel's right edge, level with the button and lifted a
+ *    little, so it covers none of the conversation.
+ *  - Otherwise (phones, narrow windows) it opens above or below the button.
+ * Either way it is shifted to stay fully on screen, and it closes on Escape,
+ * outside click, Cancel and Apply.
  */
+
+/**
+ * Beside the chat panel the picker takes the width the window leaves there,
+ * between these two sizes (the dial scales with it), with a small gap from
+ * the chat panel and from the window edge.
+ */
+const PANEL_MAX_W = 296;
+const PANEL_MIN_W = 224;
+const SIDE_GAP = 12;
+const EDGE = 8;
+/** How far above the button's row the side panel starts. */
+const LIFT = 96;
+
+type Measurable = { getBoundingClientRect(): DOMRect };
 export default function TimerPicker({
   current,
   active,
@@ -45,10 +62,42 @@ export default function TimerPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [dial, setDial] = useState<DialValue>(() => fromTtl(current));
+  /** Width when open beside the chat panel; null = open at the button. */
+  const [besideWidth, setBesideWidth] = useState<number | null>(null);
+  const beside = besideWidth !== null;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  /**
+   * A point on the chat panel's right edge, level with the button. Measured on
+   * every read, so the picker follows a resize or scroll while open.
+   */
+  const sideAnchor = useRef<Measurable>({
+    getBoundingClientRect() {
+      const button = triggerRef.current?.getBoundingClientRect();
+      const panel = triggerRef.current
+        ?.closest("[data-chat-panel]")
+        ?.getBoundingClientRect();
+      const x = panel?.right ?? button?.right ?? 0;
+      return new DOMRect(x, button?.top ?? 0, 0, button?.height ?? 0);
+    },
+  });
+
+  /** The width the picker can have beside the chat panel, or null if too narrow. */
+  function roomBeside(): number | null {
+    const panel = triggerRef.current
+      ?.closest("[data-chat-panel]")
+      ?.getBoundingClientRect();
+    if (!panel) return null;
+    // clientWidth leaves out the page scrollbar.
+    const room = document.documentElement.clientWidth - panel.right - SIDE_GAP - EDGE;
+    return room >= PANEL_MIN_W ? Math.min(PANEL_MAX_W, Math.floor(room)) : null;
+  }
 
   function onOpenChange(next: boolean) {
     // Each opening starts from the saved timer, so Cancel leaves no trace.
-    if (next) setDial(fromTtl(current));
+    if (next) {
+      setDial(fromTtl(current));
+      setBesideWidth(roomBeside());
+    }
     setOpen(next);
   }
 
@@ -67,8 +116,10 @@ export default function TimerPicker({
 
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
+      {beside && <Popover.Anchor virtualRef={sideAnchor} />}
       <Popover.Trigger asChild>
         <button
+          ref={triggerRef}
           disabled={disabled}
           aria-pressed={active}
           aria-label={
@@ -85,11 +136,13 @@ export default function TimerPicker({
 
       <Popover.Portal>
         <Popover.Content
-          side="top"
-          align="end"
-          sideOffset={8}
-          collisionPadding={12}
-          className="timer-pop z-50 flex rounded-2xl border border-border-strong max-h-[var(--radix-popover-content-available-height)] w-[min(18.5rem,calc(100vw-1.5rem))] flex-col gap-3.5 overflow-y-auto bg-bg-elevated p-4 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.7)]"
+          side={beside ? "right" : "top"}
+          align={beside ? "start" : "end"}
+          alignOffset={beside ? -LIFT : 0}
+          sideOffset={beside ? SIDE_GAP : 8}
+          collisionPadding={EDGE}
+          style={beside ? { width: besideWidth } : undefined}
+          className="timer-pop z-50 flex w-[min(18.5rem,calc(100vw-1.5rem))] flex-col gap-3.5 rounded-2xl border border-border-strong bg-bg-elevated p-4 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.7)]"
         >
           {/* Readout */}
           <div className="flex flex-col items-center gap-0.5 pt-0.5">
@@ -142,7 +195,7 @@ export default function TimerPicker({
               onClick={() => nudge(-s.step)}
               disabled={dial.value <= s.min}
               aria-label={`Decrease by ${s.step} ${s.step === 1 ? s.word : `${s.word}s`}`}
-              className="btn-ghost absolute bottom-0 left-0 grid h-9 w-9 place-items-center rounded-full disabled:opacity-30"
+              className="btn-ghost absolute bottom-0 left-0 grid h-8 w-8 place-items-center rounded-full disabled:opacity-30"
             >
               <Minus className="h-4 w-4" aria-hidden />
             </button>
@@ -151,32 +204,10 @@ export default function TimerPicker({
               onClick={() => nudge(s.step)}
               disabled={dial.value >= s.max}
               aria-label={`Increase by ${s.step} ${s.step === 1 ? s.word : `${s.word}s`}`}
-              className="btn-ghost absolute bottom-0 right-0 grid h-9 w-9 place-items-center rounded-full disabled:opacity-30"
+              className="btn-ghost absolute bottom-0 right-0 grid h-8 w-8 place-items-center rounded-full disabled:opacity-30"
             >
               <Plus className="h-4 w-4" aria-hidden />
             </button>
-          </div>
-
-          {/* Presets */}
-          <div className="flex flex-wrap justify-center gap-1.5" aria-label="Quick choices" role="group">
-            {PICKER_PRESETS.map((p) => {
-              const on = toTtl(p.dial) === ttl;
-              return (
-                <button
-                  key={p.label}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => setDial(p.dial)}
-                  className={`rounded-full px-2.5 py-1 text-xs tabular-nums transition-colors ${
-                    on
-                      ? "bg-accent/15 font-semibold text-accent shadow-[inset_0_0_0_1px_rgba(182,255,60,0.45)]"
-                      : "btn-ghost"
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
           </div>
 
           {!connected && (

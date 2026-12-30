@@ -163,13 +163,3 @@ export function formatDuration(ms: number): string {
   if (s) parts.push(`${s}s`);
   return parts.slice(0, 2).join(" ");
 }
-
-/** Quick choices inside the picker. */
-export const PICKER_PRESETS: { label: string; dial: DialValue }[] = [
-  { label: "5s", dial: { unit: "seconds", value: 5 } },
-  { label: "1 min", dial: { unit: "minutes", value: 1 } },
-  { label: "5 min", dial: { unit: "minutes", value: 5 } },
-  { label: "15 min", dial: { unit: "minutes", value: 15 } },
-  { label: "30 min", dial: { unit: "minutes", value: 30 } },
-  { label: "60 min", dial: { unit: "minutes", value: 60 } },
-];

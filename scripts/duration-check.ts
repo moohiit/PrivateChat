@@ -6,7 +6,6 @@
  */
 import { DISAPPEAR_MAX_MS, DISAPPEAR_MIN_MS } from "../src/lib/protocol";
 import {
-  PICKER_PRESETS,
   SCALES,
   UNIT_ORDER,
   angleFor,
@@ -48,8 +47,9 @@ check("1 h opens as 60 minutes", JSON.stringify(fromTtl(3_600_000)) === '{"unit"
 check("7 days opens on the days scale", JSON.stringify(fromTtl(604_800_000)) === '{"unit":"days","value":7}');
 check("off opens at 5 minutes", JSON.stringify(fromTtl(0)) === '{"unit":"minutes","value":5}');
 check("an uneven old value goes to the nearest step (90 min -> 2 h)", JSON.stringify(fromTtl(5_400_000)) === '{"unit":"hours","value":2}');
-check("round trip: every preset opens where it was saved",
-  PICKER_PRESETS.every((p) => toTtl(fromTtl(toTtl(p.dial))) === toTtl(p.dial)));
+check("round trip: common timers open where they were saved",
+  [5_000, 60_000, 300_000, 900_000, 3_600_000, 21_600_000, 86_400_000, 604_800_000]
+    .every((t) => toTtl(fromTtl(t)) === t));
 
 check("15 min sits at a quarter turn", angleFor({ unit: "minutes", value: 15 }) === 90);
 check("half a turn of hours is 12", valueAt("hours", 180) === 12);
