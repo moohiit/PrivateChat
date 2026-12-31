@@ -454,7 +454,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           >
             Sign in
           </Link>
-          <ThemeToggle className="h-8 w-8" />
+          <ThemeToggle />
         </nav>
       </header>
 

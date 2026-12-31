@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { Loader2, Search } from "lucide-react";
+import { toast } from "sonner";
 import {
   useLobby,
   type ConnStatus,
@@ -15,8 +17,8 @@ import { openChat } from "@/lib/client/chat-route";
 import type { Conversation, SaveRequestState } from "@/lib/protocol";
 
 /**
- * The home page for a signed-in user: conversations, who is online, and a new
- * chat by username. Requests and new messages are in the header's bell;
+ * The home page for a signed-in user: a username search to start a new chat,
+ * then conversations and who is online. Requests and new messages are in the header's bell;
  * account settings are on /settings. Needs the LobbyProvider above it.
  */
 export default function Dashboard() {
@@ -27,6 +29,7 @@ export default function Dashboard() {
 
   return (
     <div className="flex w-full flex-col gap-4">
+      <NewChatSearch />
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
           Your channels
@@ -36,7 +39,6 @@ export default function Dashboard() {
 
       <ConversationsCard onOpen={open} />
       <OnlineCard onOpen={open} />
-      <NewChatCard />
     </div>
   );
 }
@@ -99,61 +101,55 @@ function Card({
   );
 }
 
-function NewChatCard() {
+/**
+ * Start a private chat: one search field for a username, sent with Enter or
+ * the search button. The outcome shows as a toast.
+ */
+function NewChatSearch() {
   const { requestByUsername } = useLobby();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy || !value.trim()) return;
     setBusy(true);
-    setMsg(null);
     const res = await requestByUsername(value);
     setBusy(false);
     if (res.ok) {
-      setMsg({ ok: true, text: `Request sent to @${value.replace(/^@/, "")}.` });
+      toast.success(`Request sent to @${value.trim().replace(/^@/, "")}.`);
       setValue("");
     } else {
-      setMsg({ ok: false, text: res.error ?? "Could not send request." });
+      toast.error(res.error ?? "Could not send request.");
     }
   }
 
   return (
-    <Card title="Start a private chat">
-      <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row">
-        <div className="relative flex-1">
-          <span className="identifier pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint">
-            @
-          </span>
-          <input
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder="username"
-            autoCapitalize="none"
-            spellCheck={false}
-            className="field identifier w-full py-2.5 pl-7 pr-3 text-base text-foreground sm:text-sm"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={busy || !value.trim()}
-          className="btn-accent rounded-[0.625rem] px-4 py-2.5 text-sm font-semibold"
-        >
-          {busy ? "Sending…" : "Send request"}
-        </button>
-      </form>
-      {msg && (
-        <p
-          className={`mt-3 text-sm ${msg.ok ? "text-accent" : "text-danger"}`}
-        >
-          {msg.text}
-        </p>
-      )}
-      <p className="mt-3 text-xs text-faint">
-        They&apos;ll get a request to accept before any messages can be exchanged.
-      </p>
-    </Card>
+    <form onSubmit={submit} role="search" className="relative">
+      <input
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        placeholder="Search a username to chat…"
+        aria-label="Start a private chat by username"
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
+        className="field field-pill identifier w-full py-3 pl-4 pr-12 text-base text-foreground sm:text-sm"
+      />
+      <button
+        type="submit"
+        disabled={busy || !value.trim()}
+        aria-label="Send request"
+        title="Send request"
+        className="btn-accent absolute right-1.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full disabled:opacity-50"
+      >
+        {busy ? (
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+        ) : (
+          <Search className="h-4 w-4" aria-hidden />
+        )}
+      </button>
+    </form>
   );
 }
 
@@ -196,7 +192,7 @@ function OnlineCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
       {others.length === 0 ? (
         <Empty>
           No discoverable users online. Only people who turned on visibility
-          appear here — or start a chat by username below.
+          appear here — or start a chat by username above.
         </Empty>
       ) : (
         <ul className="flex flex-col gap-2">
