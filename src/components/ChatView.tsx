@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { BellOff, ChevronDown, ChevronLeft, ChevronUp, History, ShieldCheck, X } from "lucide-react";
 import {
   useChat,
   type ChatMessage,
@@ -13,17 +13,14 @@ import { useProfile } from "@/lib/client/profile";
 import { useLobby } from "@/lib/client/lobby";
 import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
-import ChatModeBar from "@/components/ChatModeBar";
+import ChatModeBanners, { GoSecureDialog } from "@/components/ChatModeBar";
 import TimerPicker from "@/components/timer/TimerPicker";
+import ChatMenu from "@/components/chat/ChatMenu";
+import ContactSheet from "@/components/chat/ContactSheet";
+import DisappearCountdown from "@/components/chat/DisappearCountdown";
+import { setChatTheme, setMuted, useChatPrefs } from "@/lib/client/chat-prefs";
 import { formatDuration } from "@/lib/duration";
 import type { Conversation } from "@/lib/protocol";
-
-const DISAPPEAR_OPTIONS = [
-  { ttl: 0, label: "Off" },
-  { ttl: 3_600_000, label: "1h" },
-  { ttl: 86_400_000, label: "24h" },
-  { ttl: 604_800_000, label: "7d" },
-];
 
 const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
@@ -187,6 +184,17 @@ export default function ChatView({
   const [query, setQuery] = useState("");
   // Which match is shown, counted back from the newest one.
   const [matchBack, setMatchBack] = useState(0);
+  // Opened from the chat menu.
+  const [viewOpen, setViewOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [secureOpen, setSecureOpen] = useState(false);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const prefs = useChatPrefs();
+  const muted = prefs.muted.includes(conversationId);
+  const chatTheme = prefs.themes[conversationId] ?? "default";
+  const canAct = keyReady && connected;
 
   const [recording, setRecording] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
@@ -377,7 +385,7 @@ export default function ChatView({
   }
 
   return (
-    <div data-chat-panel className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-bg pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] sm:relative sm:p-0 sm:inset-auto sm:z-auto sm:h-[calc(100dvh-9rem)] sm:min-h-[24rem] sm:rounded-2xl sm:border sm:border-border-soft sm:bg-surface sm:backdrop-blur">
+    <div data-chat-panel data-chat-theme={chatTheme === "default" ? undefined : chatTheme} className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-bg pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] sm:relative sm:p-0 sm:inset-auto sm:z-auto sm:h-[calc(100dvh-9rem)] sm:min-h-[24rem] sm:rounded-2xl sm:border sm:border-border-soft sm:bg-surface sm:backdrop-blur">
       {/* Header */}
       <header className="flex items-center gap-3 border-b border-border-soft px-4 py-3">
         {selecting ? (
@@ -420,66 +428,88 @@ export default function ChatView({
             <button
               onClick={onBack}
               aria-label="Back"
-              className="btn-ghost grid h-8 w-8 place-items-center rounded-lg text-sm"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-strong hover:text-foreground"
             >
-              ←
+              <ChevronLeft className="h-5 w-5" aria-hidden />
             </button>
-            <Avatar
-              name={peerName}
-              avatar={peerProfile?.avatar}
-              size={36}
-            />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{peerName}</p>
-              <p className="text-xs text-faint">
-                {peerTyping ? (
-                  <span className="text-accent">typing…</span>
-                ) : peerOnline ? (
-                  "online"
-                ) : (
-                  <span className="identifier">@{peer.username}</span>
+            <button
+              onClick={() => setViewOpen(true)}
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-0.5 pr-2 text-left transition-colors hover:bg-surface-strong/60"
+              aria-label={`View @${peer.username}`}
+            >
+              <span className="relative shrink-0">
+                <Avatar name={peerName} avatar={peerProfile?.avatar} size={38} />
+                {peerOnline && (
+                  <span className="dot dot-live absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-bg bg-accent sm:border-surface" />
                 )}
-              </p>
-            </div>
-            <button
-              onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-              aria-label={searchOpen ? "Close search" : "Search this chat"}
-              aria-expanded={searchOpen}
-              title="Search this chat"
-              className={`btn-ghost grid h-8 w-8 shrink-0 place-items-center rounded-lg ${
-                searchOpen ? "border-accent text-accent" : ""
-              }`}
-            >
-              <Search className="h-4 w-4" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate text-sm font-semibold">{peerName}</span>
+                  {muted && <BellOff className="h-3 w-3 shrink-0 text-faint" aria-label="muted" />}
+                </span>
+                <span className="flex items-center gap-1.5 text-xs text-faint">
+                  <span className="truncate">
+                    {peerTyping ? (
+                      <span className="text-accent">typing…</span>
+                    ) : peerOnline ? (
+                      "online"
+                    ) : (
+                      <span className="identifier">@{peer.username}</span>
+                    )}
+                  </span>
+                  <span aria-hidden>·</span>
+                  {mode.mode === "normal" ? (
+                    <span className="inline-flex shrink-0 items-center gap-1" title="Normal: history is kept, end-to-end encrypted">
+                      <History className="h-3 w-3 text-accent" aria-hidden />
+                      Normal
+                    </span>
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-secondary" title="Secure: nothing new is saved">
+                      <ShieldCheck className="h-3 w-3" aria-hidden />
+                      Secure
+                    </span>
+                  )}
+                </span>
+              </span>
             </button>
-            <button
-              onClick={() => setSelecting(true)}
-              disabled={messages.length === 0}
-              className="btn-ghost rounded-lg px-3 py-1.5 text-xs disabled:opacity-40"
-            >
-              Select
-            </button>
-            <ConfirmDialog
-              danger
-              title={`Block ${peerName}?`}
-              description="You won't see each other online, they can't send you chat requests, and neither of you can open this chat until you unblock them. They are not told. Saved history stays as it is."
-              confirmLabel="Block"
-              onConfirm={() => {
-                setBlocked(peer.userId, true);
-                onBack();
-              }}
-              trigger={
-                <button className="rounded-lg px-3 py-1.5 text-xs text-faint hover:bg-danger/10 hover:text-danger">
-                  Block
-                </button>
+            <DisappearCountdown
+              messages={messages}
+              ttl={disappearTtl}
+              onClick={() => canAct && setCustomOpen(true)}
+            />
+            <ChatMenu
+              ref={menuRef}
+              peerUsername={peer.username}
+              canAct={canAct}
+              hasMessages={messages.length > 0}
+              searchOpen={searchOpen}
+              ttl={disappearTtl}
+              muted={muted}
+              theme={chatTheme}
+              mode={mode.mode}
+              saveRequest={
+                mode.request ? (mode.request.from === selfUserId ? "mine" : "theirs") : null
               }
+              onView={() => setViewOpen(true)}
+              onSearch={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+              onSelect={() => setSelecting(true)}
+              onSetTtl={setDisappear}
+              onCustomTtl={() => setCustomOpen(true)}
+              onBlock={() => setBlockOpen(true)}
+              onToggleMute={() => setMuted(conversationId, !muted)}
+              onTheme={(t) => setChatTheme(conversationId, t)}
+              onClearHistory={() => setClearOpen(true)}
+              onGoSecure={() => setSecureOpen(true)}
+              onRequestSave={requestSave}
+              onCancelRequest={cancelSaveRequest}
             />
           </>
         )}
       </header>
 
       {searchOpen && (
-        <div role="search" className="flex items-center gap-2 border-b border-border-soft px-4 py-2">
+        <div role="search" className="banner-in flex items-center gap-2 border-b border-border-soft px-4 py-2">
           <input
             autoFocus
             type="search"
@@ -534,53 +564,63 @@ export default function ChatView({
         </div>
       )}
 
-      <ChatModeBar
+      <ChatModeBanners
         mode={mode}
         selfUserId={selfUserId}
         peerName={peerName}
-        disabled={!keyReady || !connected}
-        onRequestSave={requestSave}
+        disabled={!canAct}
         onCancelRequest={cancelSaveRequest}
         onAnswer={answerSaveRequest}
-        onGoSecure={goSecure}
         onDismissDecline={dismissDecline}
-        onClearHistory={clearHistory}
       />
 
-      {/* Disappearing messages */}
-      <div className="flex items-center justify-between gap-2 border-b border-border-soft px-4 py-2">
-        <span className="flex items-center gap-1.5 text-xs text-muted">
-          <span aria-hidden>⏱</span>
-          <span>Disappearing</span>
-        </span>
-        <div className="flex flex-wrap items-center justify-end gap-1">
-          {DISAPPEAR_OPTIONS.map((opt) => (
-            <button
-              key={opt.ttl}
-              onClick={() => setDisappear(opt.ttl)}
-              disabled={!keyReady || !connected}
-              aria-pressed={disappearTtl === opt.ttl}
-              className={`rounded-md px-2 py-1 text-xs disabled:opacity-40 ${
-                disappearTtl === opt.ttl
-                  ? "bg-accent-fill font-semibold text-accent-ink"
-                  : "btn-ghost"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-          <TimerPicker
-            current={disappearTtl}
-            active={
-              disappearTtl > 0 &&
-              !DISAPPEAR_OPTIONS.some((o) => o.ttl === disappearTtl)
-            }
-            disabled={!keyReady || !connected}
-            connected={connected}
-            onApply={setDisappear}
-          />
-        </div>
-      </div>
+      {/* Opened from the chat menu */}
+      <ContactSheet
+        open={viewOpen}
+        onOpenChange={setViewOpen}
+        conversationId={conversationId}
+        userId={peer.userId}
+        username={peer.username}
+        online={peerOnline}
+        mode={mode.mode}
+        ttl={disappearTtl}
+        muted={muted}
+      />
+      <TimerPicker
+        open={customOpen}
+        onOpenChange={setCustomOpen}
+        anchorRef={menuRef}
+        current={disappearTtl}
+        connected={connected}
+        onApply={setDisappear}
+      />
+      <ConfirmDialog
+        open={blockOpen}
+        onOpenChange={setBlockOpen}
+        danger
+        title={`Block ${peerName}?`}
+        description="You won't see each other online, they can't send you chat requests, and neither of you can open this chat until you unblock them. They are not told. Saved history stays as it is."
+        confirmLabel="Block"
+        onConfirm={() => {
+          setBlocked(peer.userId, true);
+          onBack();
+        }}
+      />
+      <ConfirmDialog
+        open={clearOpen}
+        onOpenChange={setClearOpen}
+        danger
+        title="Clear this chat's history?"
+        description="Everything saved for this conversation is deleted from the server, with its photos, voice notes and files, and both screens are cleared. This cannot be undone."
+        confirmLabel="Clear history"
+        onConfirm={clearHistory}
+      />
+      <GoSecureDialog
+        open={secureOpen}
+        onOpenChange={setSecureOpen}
+        peerName={peerName}
+        onChoose={goSecure}
+      />
 
       {refused ? (
         <p className="border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-warn">

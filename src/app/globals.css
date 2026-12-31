@@ -417,3 +417,53 @@ html.theme-switching::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
 }
+
+/* Chat menu: drops down from the ⋮ button (Radix sets the origin), and its
+   submenus grow out from beside their item. Closing plays it back quickly. */
+@keyframes menu-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+}
+@keyframes menu-pop-out {
+  to { opacity: 0; transform: translateY(-4px) scale(0.97); }
+}
+.menu-pop { transform-origin: var(--radix-dropdown-menu-content-transform-origin); }
+.menu-pop[data-state="open"] { animation: menu-pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+.menu-pop[data-state="closed"] { animation: menu-pop-out 0.12s ease-in forwards; }
+
+/* Its two pages slide sideways: "Show more" forward, "Back" back. */
+@keyframes menu-page-forward { from { opacity: 0; transform: translateX(14px); } }
+@keyframes menu-page-back { from { opacity: 0; transform: translateX(-14px); } }
+.menu-page-forward { animation: menu-page-forward 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.menu-page-back { animation: menu-page-back 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* Bars that appear under the chat header (search, mode banners). */
+@keyframes banner-in { from { opacity: 0; transform: translateY(-6px); } }
+.banner-in { animation: banner-in 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* Header countdown: fades in when the timer is turned on; its hand sweeps
+   once a minute while a message is counting down. */
+@keyframes countdown-in { from { opacity: 0; transform: scale(0.85); } }
+.countdown-in { animation: countdown-in 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes countdown-sweep { to { transform: rotate(360deg); } }
+.countdown-sweep { animation: countdown-sweep 60s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-pop[data-state],
+  .menu-page-forward,
+  .menu-page-back,
+  .banner-in,
+  .countdown-in,
+  .countdown-sweep { animation: none; }
+}
+
+/* Chat themes (Chat options › Chat theme): recolour your bubbles, the send
+   button and a faint wash behind the messages, in this chat only. */
+[data-chat-theme="ocean"] { --accent-fill: #5ad1ff; --accent-fill-strong: #86deff; --accent-ink: #00212c; --accent-edge: rgba(90, 209, 255, 0.4); --accent-edge-strong: rgba(134, 222, 255, 0.6); }
+[data-chat-theme="sunset"] { --accent-fill: #ffae5c; --accent-fill-strong: #ffc285; --accent-ink: #2a1200; --accent-edge: rgba(255, 174, 92, 0.4); --accent-edge-strong: rgba(255, 194, 133, 0.6); }
+[data-chat-theme="grape"] { --accent-fill: #c4a1ff; --accent-fill-strong: #d4b9ff; --accent-ink: #1c0a35; --accent-edge: rgba(196, 161, 255, 0.4); --accent-edge-strong: rgba(212, 185, 255, 0.6); }
+[data-chat-theme="rose"] { --accent-fill: #ff8fb6; --accent-fill-strong: #ffabc8; --accent-ink: #33061a; --accent-edge: rgba(255, 143, 182, 0.4); --accent-edge-strong: rgba(255, 171, 200, 0.6); }
+[data-chat-theme="mono"] { --accent-fill: #d4d8dd; --accent-fill-strong: #e3e6e9; --accent-ink: #0b0d10; --accent-edge: rgba(212, 216, 221, 0.4); --accent-edge-strong: rgba(227, 230, 233, 0.6); }
+[data-chat-theme] [role="log"] {
+  background-image: radial-gradient(120% 80% at 100% 100%, color-mix(in srgb, var(--accent-fill) 9%, transparent), transparent 70%);
+}
+[data-chat-panel] [role="log"] { transition: background-color 0.3s ease; }
