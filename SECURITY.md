@@ -4,10 +4,11 @@ This document says what PrivateChat protects, what it does not, and what is plan
 
 ## Summary
 
-- Message text and the contents of photos, voice notes and files are encrypted in the browser. The servers relay and store them as ciphertext and store no key that can decrypt them.
-- The servers can see metadata: who talks to whom and when, file names, types and sizes, reactions, and who is online.
+- Message text and the contents of photos, voice notes and files are encrypted in the browser, and so are a file's name, type and size. The servers relay and store them as ciphertext and store no key that can decrypt them.
+- Each message's ciphertext is bound to its conversation, message id and sender, so the relay cannot pass one message off as another or as sent by the other person.
+- The servers can see metadata: who talks to whom and when, whether a message is text, a photo, a voice note or a file, roughly how big it is, reactions, and who is online.
 - The server stores only an encrypted copy of your private key and never the key itself, and it never receives the passphrase: the browser sends a login secret derived from it, which cannot unlock the key. Accounts made before this send their passphrase once more, at their next sign-in, and are then upgraded.
-- The servers are trusted to relay honestly. Encryption stops them reading messages; it does not stop them dropping, replaying or reordering them.
+- The servers are trusted to deliver honestly. Encryption stops them reading or forging messages; it does not stop them dropping, re-sending or reordering them.
 
 There are three servers: the Next.js app on Vercel (pages, sign-in, key and token routes), a Cloudflare Worker with Durable Objects and R2 (realtime relay, conversation list, media), and a Turso database (accounts).
 
@@ -17,13 +18,17 @@ There are three servers: the Next.js app on Vercel (pages, sign-in, key and toke
 |---|---|
 | Identity key | ECDH P-256 key pair, generated in the browser with Web Crypto. |
 | Conversation key | ECDH between my private key and the contact's public key, then HKDF-SHA256 with the conversation id as salt, giving one AES-256-GCM key per conversation. Both sides compute it; it is never sent. |
-| Messages | AES-256-GCM with a fresh random 96-bit IV per message. No additional authenticated data. |
-| Media | The file bytes are encrypted with the conversation key (AES-256-GCM, fresh IV) and uploaded to R2. |
+| Messages | AES-256-GCM with a fresh random 96-bit IV per message. Additional authenticated data: the conversation id, the message id and the sender's user id (see "Message format 2" below). An edit is bound the same way as the message it replaces. |
+| Media | The file bytes are encrypted with the conversation key (AES-256-GCM, fresh IV, bound to the message id and sender) and uploaded to R2. The file's type, size, name, image dimensions and audio length are encrypted into the message itself. |
 | Private key at rest | Wrapped with AES-256-GCM under a key from PBKDF2-SHA256(passphrase, 16-byte random salt, 310,000 iterations). |
 | Sign-in | A login secret: PBKDF2-SHA256(passphrase, salt `privatechat/login/v2/` + lower-case username, 600,000 iterations), 256 bits. Only it is sent; the server checks it against an Argon2id hash (19 MiB, 2 passes). The key-wrapping key above uses a random salt and a different purpose, so the login secret does not give it. |
 | Recovery code | 25 random characters (125 bits). HKDF-SHA256 turns it into two unrelated values: an auth value, sent to the server and stored as an Argon2id hash, and an AES-256-GCM key that locks a second copy of the private key and never leaves the browser. |
 
 The same two long-term keys are used for the life of a conversation, so there is no forward secrecy.
+
+**Message format 2.** A message's text is encrypted with additional data `["privatechat/message/v2", conversationId, messageId, senderId]` (a JSON array, so the fields cannot run into each other). A media message's details use the label `"privatechat/media-details/v2"` and its bytes `"privatechat/media-bytes/v2"` with the same fields, so one kind of ciphertext cannot be passed off as another. The receiving browser uses the id and sender the message arrived with; if either was changed on the way, AES-GCM refuses the ciphertext and the message shows as unreadable. A media message carries no text: its ciphertext holds the file's details, and the media reference the Worker sees has only the object id, the IV, the kind (photo, voice, file) and fixed placeholders for type (`application/octet-stream`) and size (0).
+
+Messages saved before this format have no additional data and their file details in the clear. They are still read: when the bound attempt fails, the browser tries again without additional data. That second attempt cannot open a format 2 ciphertext under the wrong id or sender, because a bound ciphertext never decrypts without its additional data; it only lets old messages through, and those can still be moved (limit 4).
 
 ## Where keys live
 
@@ -42,7 +47,8 @@ The same two long-term keys are used for the life of a conversation, so there is
 |---|---|---|---|
 | Message text | no | ciphertext only | no |
 | Contents of photos, voice notes, files | no | ciphertext only | no |
-| File name, type, size, image dimensions, audio length | no | yes, in the clear | no |
+| File name, type, exact size, image dimensions, audio length | no | no: encrypted in the message (messages sent before this change carry them in the clear) | no |
+| Kind of attachment (photo, voice note, file); length of the encrypted file | no | yes | no |
 | Reactions (which emoji, on which message, by whom) | no | yes | no |
 | Who talks to whom, when, how often, message sizes | partly (who requests a room ticket) | yes | no |
 | Who is online; typing and read receipts | no | yes | no |
@@ -73,7 +79,7 @@ Each conversation is in one of two modes, kept by its room. New conversations st
 - **Secure.** Messages are relayed and not written to storage by the Worker. For the conversation list the lobby keeps the time, sender, kind (text, photo, voice, file) and id of the last message, and no content. Unread counts and the contact list are kept either way. A chat request stays until it is answered, and a notice for someone who was offline stays until they next connect; both are dropped after 30 days.
 - **Switching.** Either person can switch a Normal chat to Secure at any time and chooses whether the history saved so far is deleted for both or kept (readable, with nothing new added); the ciphertext is stripped from the list preview either way. Going from Secure to Normal needs both: one person's "Save history" is a request, kept by the room until it is answered or withdrawn, shown to the other person in the chat (Accept, Decline) and in their conversation list. A decline is shown to the person who asked. Conversations from before modes kept their choice: saving on for both became Normal, otherwise Secure, and a person who had switched saving on alone is shown as asking.
 - **Deleting.** A conversation belongs to both people equally: either one can delete any message in it for both, and either one can clear the chat. Deleting a message for everyone, or a disappearing message expiring, removes its stored ciphertext and its media object. Clearing a chat removes everything stored for it, including the media of stored messages. In each case the list preview is replaced by the previous stored message or removed. Preview records written by earlier versions, which kept ciphertext for every conversation, are rewritten without it the next time they are read.
-- **Media.** Encrypted files have to be stored in R2 to be delivered, even in Secure. Whether an object is kept is decided by the room's mode at upload, not by the request: objects from Secure chats are removed when the message is deleted or expires, and otherwise by a 30-day lifecycle rule on the bucket (set up in [DEPLOY.md](DEPLOY.md)); objects from Normal chats are kept until deleted. Each person may upload 200 MB of encrypted bytes a day across all chats, and the media description stored with a message (type, size, name, dimensions) is checked and bounded by the room.
+- **Media.** Encrypted files have to be stored in R2 to be delivered, even in Secure. Whether an object is kept is decided by the room's mode at upload, not by the request: objects from Secure chats are removed when the message is deleted or expires, and otherwise by a 30-day lifecycle rule on the bucket (set up in [DEPLOY.md](DEPLOY.md)); objects from Normal chats are kept until deleted. Each person may upload 200 MB of encrypted bytes a day across all chats, and the media reference stored with a message is checked and bounded by the room (from current clients it holds only the object id, IV and kind; older ones also sent type, size, name and dimensions in the clear).
 - **Deleting an account** needs the passphrase (its login secret) as well as the session. The Worker first removes every conversation the account was in, with all stored messages and media, takes them out of the other people's lists (they are told why), and erases the account's contacts, requests, notices and blocks; only then are the account row, key backup and recovery copy deleted, so a failure can be retried. A session cookie copied before the deletion gets no new tokens.
 - **Other clients.** Deleting removes the servers' copies and asks the other browser to remove its copy. It cannot undo what the other person already saw or copied.
 
@@ -85,7 +91,7 @@ Each conversation is in one of two modes, kept by its room. New conversations st
 - **Room ids.** `HMAC-SHA256(secret, sorted user ids)`, 128 bits, so they cannot be guessed from user ids.
 - **Session cookie.** `httpOnly`, `Secure` in production, `SameSite=Lax`, 7 days.
 - **Cross-site requests.** SameSite cookies, JSON bodies, and an Origin check on every `POST` under `/api`.
-- **Headers.** A Content Security Policy that allows connections only to the site itself and the Worker, `X-Frame-Options: DENY`, `nosniff`, a strict referrer policy, a permissions policy, and HSTS in production.
+- **Headers.** A Content Security Policy that allows connections only to the site itself and the Worker and runs only scripts that carry a nonce made fresh for each page request (`'strict-dynamic'`, no `'unsafe-inline'` for scripts), `X-Frame-Options: DENY`, `nosniff`, a strict referrer policy, a permissions policy, and HSTS in production. Inline styles are still allowed. Because of the nonce every page is rendered per request.
 - **Limits.** Sign-up, sign-in, recovery, passphrase changes and account deletion are rate limited per address (and per account where it applies). The counts are kept in Turso, so the limit holds across all server instances; keys are stored as SHA-256 hashes, and if the database cannot be reached the instance falls back to its own memory. Text frames over about 96 KB and uploads over 8 MB are rejected, and uploads have the daily quota above.
 - **Idle tabs.** A Normal chat left in a background tab for 10 minutes closes its connection (its history is saved) and reconnects when shown; so does the lobby. Secure chats stay connected, since a message that arrives while closed would be lost.
 
@@ -96,11 +102,11 @@ In rough order of importance.
 1. **Anyone with the recovery code and the username can take over the account.** That is the point of the code, so it has to be kept as privately as the passphrase. The code itself is never sent, and guessing it from the stored hash means guessing 125 random bits. Sessions opened before a passphrase reset stay valid until they expire (limit 9).
 2. **A new device trusts the backup it is given.** The restore check proves the backup's public key matches its private key. It does not prove the backup is the one you uploaded. The server no longer receives the passphrase, so it cannot make a backup that opens with it unless it guesses the passphrase; contacts who already pinned your key would also get a key-changed warning.
 3. **Accounts not yet upgraded.** An account made before the login secret sends its passphrase once more, at its next sign-in. Until then the server holds the Argon2id hash of the passphrase itself.
-4. **Messages are not authenticated beyond AES-GCM.** AES-GCM guarantees that a ciphertext was made with the conversation key and was not altered. Nothing binds it to a sender, a message id, a time or a position. Both people hold the same key, and the "from" label, the order, edits, deletes, receipts, typing and reactions are whatever the relay says. A dishonest relay could replay an old message, reorder or drop messages, attribute a message to the other person, or issue deletes. It could not read messages or write new text.
-   *Fix:* pass the message id, sender and conversation id as AES-GCM additional data, and add a version marker for stored history.
+4. **The relay still decides order and delivery.** Each ciphertext is bound to its conversation, message id and sender, so a relay that moves it to another message or labels it as the other person's makes it unreadable. What it still controls: the order and timing of messages, receipts, typing, reactions and deletes; it can drop messages or re-send one unchanged (the app ignores an id it already shows, but a message deleted earlier could be shown again). Both people hold the same key, so either of them could make a ciphertext that names the other as sender: the binding stops the relay, not the other person (that would need signatures). Messages stored before format 2 are accepted without the binding and can still be moved or relabelled.
+   *Next:* refuse unbound messages once history from before format 2 is gone; number or chain messages so drops and reordering show.
 5. **No forward secrecy.** If a private key is ever exposed, every message captured from that conversation, past and future, can be decrypted. A ratchet would address this; it is a large change.
-6. **Metadata is in the clear.** See the table above. File name, type and size could be moved inside the encrypted payload.
-7. **The code is delivered by the server.** As with any web app, the JavaScript that does the encryption is served on each visit. A compromised host could serve different code. The CSP still allows inline scripts (`'unsafe-inline'`); a nonce-based policy is the next step there.
+6. **Metadata is in the clear.** See the table above. File names, types and sizes are encrypted now, but the kind of attachment is not, and the length of the encrypted file in R2 shows its size to within the 16-byte tag. Padding the bytes would hide it.
+7. **The code is delivered by the server.** As with any web app, the JavaScript that does the encryption is served on each visit. A compromised host could serve different code. The CSP blocks scripts injected into a page (they lack the nonce), not a host that serves bad code itself.
 8. **The unwrapped key is cached in the browser.** It is non-extractable, but a script injected into the page could use it while you are signed in.
 9. **Sessions cannot be revoked.** Signing out deletes the cookie; the 7-day token stays valid if it was copied (except that a deleted account's token gets nothing).
 10. **Key wrapping strength.** PBKDF2 with 310,000 iterations is below the 600,000 that OWASP currently recommends for PBKDF2-HMAC-SHA256. The wrapped key is held by the server, so it can be guessed against offline; use a long passphrase. Raising the count needs a re-wrap at sign-in.

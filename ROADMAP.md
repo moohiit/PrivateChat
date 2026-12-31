@@ -23,25 +23,25 @@ serverless** with realtime on a **Cloudflare Worker** (Durable Objects via Party
 | Hosting | **Vercel serverless** for the Next.js app (UI + API routes), fully stateless | No long-running server to manage; scales to zero. |
 | Realtime | **PartyKit** (Cloudflare Durable Objects) — one room per conversation + a presence lobby | Real WebSockets on the edge, closest match to a Socket.IO design. Holds in-memory presence/requests per room; can persist ciphertext in DO storage. |
 | Encryption | **ECDH P-256 + AES-256-GCM** via the browser **Web Crypto API** | Native, no heavy deps, easy to audit. Forward secrecy (Double Ratchet) is a stretch goal, not MVP. |
-| Persistence | **Ciphertext-only blobs** in the conversation's **DO storage** when ON; **in-memory relay** when OFF | The relay cannot read message text either way. Persisting stores `{ciphertext, iv}` plus sender, time and media metadata. |
+| Persistence | **Ciphertext-only blobs** in the conversation's **DO storage** in a Normal chat (the default); **relay only** in a Secure chat | The relay cannot read message text either way. Storing keeps `{ciphertext, iv}` plus sender, time and a bare media reference (id, IV, kind); a file's details are inside the ciphertext. |
 | Database | **Turso** (libSQL — serverless SQLite) for the **identity registry only** | "Minimal DB": the only queryable store is username→public-key. Vercel's filesystem is ephemeral, so file-based SQLite is not an option. |
-| Auth | Username + passphrase (Argon2); passphrase also unlocks the local private key. JWT issued by Vercel, verified by the Worker on connect. | Keeps identity minimal. Since the key backup was added, the private key also leaves the device in wrapped form; the passphrase is sent to the server to sign in. |
+| Auth | Username + passphrase. The browser derives a login secret from it (PBKDF2) and sends only that; the server keeps its Argon2id hash. The passphrase also unlocks the private key, by a separate derivation. JWT issued by Vercel, verified by the Worker on connect. | Keeps identity minimal. Since the key backup was added, the private key also leaves the device in wrapped form; the login secret cannot unwrap it. |
 
 ### Trust boundary note
-The Worker and Turso see **ciphertext + metadata**: never message text, file contents,
-unwrapped private keys or conversation keys. Moving realtime off your own server shifts
-the *metadata* trust boundary (who talks to whom, when, file names and sizes) to include
-Cloudflare. Message **content** stays unreadable by the servers as long as the sign-in
-server does not keep the passphrase it is sent; SECURITY.md explains that limit.
+The Worker and Turso see **ciphertext + metadata**: never message text, file contents or
+file names, unwrapped private keys or conversation keys. Moving realtime off your own
+server shifts the *metadata* trust boundary (who talks to whom, when, the kind and rough
+size of attachments) to include Cloudflare. The server never receives the passphrase, only
+a login secret that cannot unlock the key; SECURITY.md lists what is still visible.
 
 ### What is stored where
-- **Turso (libSQL):** `users(id, username, public_key, pwd_hash, created_at, display_name, avatar)` and `key_backups(user_id, wrapped, salt, iv)` (the passphrase-wrapped private key).
-- **Conversation DO storage:** members, saving preferences and the disappearing timer; when saving is ON, `{id, from, ciphertext, iv, media, sentAt, ...}` per message.
-- **Lobby DO storage:** contacts, unread counts, visibility, and per conversation the last message's time, sender, kind and id (plus its ciphertext only while saving is ON).
-- **DO memory (ephemeral):** presence, pending chat requests, socket↔user map.
+- **Turso (libSQL):** `users(id, username, public_key, pwd_hash, auth_version, created_at, display_name, avatar)` (`pwd_hash` is the Argon2id hash of the login secret), `key_backups` (the passphrase-wrapped private key), `recovery_keys` (the copy locked by the recovery code, and the hash of its auth value) and `rate_limits` (hashed keys and counts).
+- **Conversation DO storage:** members, the mode (Normal or Secure) and any save request, the disappearing timer; in Normal, `{id, from, ciphertext, iv, media, sentAt, ...}` per message and its delivery receipt.
+- **Lobby DO storage:** contacts, blocks, unread counts, visibility, unanswered chat requests and notices for people who were offline, and per conversation the last message's time, sender, kind and id (plus its ciphertext in a Normal chat).
+- **DO memory (ephemeral):** presence, socket↔user map.
 - **R2:** encrypted media bytes.
 - **Client IndexedDB:** the wrapped private key, the unwrapped non-extractable key (until sign-out), the account's own public key, pinned contact keys, a conversation-list cache.
-- **Never stored anywhere server-side:** unwrapped private keys, plaintext, conversation keys, the passphrase (it is received and hashed, not kept).
+- **Never stored anywhere server-side:** unwrapped private keys, plaintext, conversation keys, the passphrase (it is not sent; accounts from before the login secret send it once more at their next sign-in, to be upgraded).
 
 ---
 
@@ -83,11 +83,13 @@ server does not keep the passphrase it is sent; SECURITY.md explains that limit.
    presence lobby room. B accepts → a conversation room is opened for both.
 4. **Key agreement:** each side fetches the other's public key (Vercel), runs
    ECDH → HKDF → per-conversation AES-256-GCM key. (Stretch: ratchet per message.)
-5. **Message:** encrypt plaintext with AES-GCM + fresh 96-bit IV → send `{ciphertext, iv}`
-   to the conversation room. PartyKit relays to the other member; if persistence ON, it
-   also writes the blob to DO storage. Recipient decrypts client-side.
-6. **Persistence toggle:** per conversation; default OFF. OFF = relay and forget.
-   Stretch: TTL auto-expiry on stored blobs.
+5. **Message:** encrypt plaintext with AES-GCM + fresh 96-bit IV, bound to the conversation
+   id, message id and sender as additional data → send `{ciphertext, iv}` to the
+   conversation room. The Worker relays to the other member and, in a Normal chat, also
+   writes the blob to DO storage. Recipient decrypts client-side with the id and sender it
+   received. A media message's file details travel the same way, in its ciphertext.
+6. **Modes:** per conversation; Normal (stored) by default, Secure = relay and forget.
+   Disappearing messages expire stored blobs with a DO alarm.
 
 ---
 
@@ -245,14 +247,17 @@ approach so the server never sees plaintext.
       Verified by `scripts/disappear-check.ts` (5/5, incl. the alarm sweep).
 - [x] **Safety-number change alert** — warn + re-verify if a peer's public key changes (anti key-swap).
       Keys are pinned per device in IndexedDB; a changed key is not used until accepted.
-- [ ] Light/dark theme toggle; empty-state & loading polish.
+- [x] **Light theme**: follows the system setting; a header button picks system, light or
+      dark, kept in a cookie so the server renders the right one (no flash, no script).
+- [ ] Empty-state & loading polish.
 
 ### 🟡 Messaging power features (~a day each)
 - [x] **Voice messages** — record via MediaRecorder → encrypt → R2 (same pipeline as photos,
       `MediaRef.kind: "audio"`); inline player + download. Mic button in the composer.
 - [x] **Any-file sharing** (PDFs/docs/etc.) — 📎 attach button; encrypt → R2 (kind "file"
       + original name); recipient gets a file card with size + download. ≤7 MB.
-- [ ] **Message search** — client-side over decrypted history (stays E2E).
+- [x] **Message search** within a chat: client-side over the decrypted messages (text and
+      file names), every match marked, Enter / arrows step between them, Esc closes.
 - [x] **Edit messages** + "edited" marker. Verified by `scripts/edit-check.ts`.
 - [x] **Profile**: display name + avatar (public). Verified by `scripts/profile-check.ts`.
 - [ ] ⚠️ Link previews — only via client-side fetch/oembed, never server-side.
@@ -268,9 +273,13 @@ approach so the server never sees plaintext.
       (PBKDF2, salted with the username) and wraps the key separately; older accounts are
       upgraded at their next sign-in. Verified by `scripts/login-secret-check.ts` and
       `scripts/account-api-check.ts`.
-- [ ] **Bind ciphertext to its context**: message id, sender and conversation id as
-      AES-GCM additional data.
-- [ ] **Encrypt file name, type and size** along with the bytes.
+- [x] **Bind ciphertext to its context**: message id, sender and conversation id as
+      AES-GCM additional data (message format 2); media bytes bound to their message.
+      Messages stored before still decrypt. Verified by `scripts/crypto-check.ts`.
+- [x] **Encrypt file name, type and size** (and dimensions, duration) inside the message;
+      the Worker sees id, IV and kind. Verified by `scripts/media-check.ts`.
+- [ ] Refuse unbound (format 1) messages once old history is gone; detect dropped or
+      reordered messages; pad media to hide its size.
 - [x] **Persist pending requests** and queued notices in Durable Object storage.
 - [x] **Close idle sockets**: a Normal chat or the lobby in a background tab lets go of its
       connection after 10 minutes and reconnects when shown. (Hibernation still open.)
@@ -282,19 +291,26 @@ approach so the server never sees plaintext.
 - [x] **Normal and Secure chats** with a save request the other person accepts; a page per chat.
 - [x] **CI**: lint, both type checks, a production build and the standalone checks
       (`npm test`) run on every push and pull request.
-- [ ] Run the realtime checks (`npm run test:realtime`) in CI against `wrangler dev`.
+- [x] Realtime and API checks in CI: a second job builds the app and runs
+      `test:realtime` and `test:api` against `wrangler dev` and `next start` with
+      placeholder secrets and a local database file (`scripts/with-servers.ts`).
+- [x] **Dependabot**: npm weekly, GitHub Actions monthly, minor and patch grouped.
+- [x] **Nonce-based Content Security Policy** (`src/proxy.ts`): scripts need a per-request
+      nonce, `'unsafe-inline'` is gone from `script-src`; pages render per request.
 - [ ] **Error tracking / observability** (Sentry; Worker `observability` already enabled).
+      Needs an outside account.
 
 ## 5. Key Risks & Notes
-- **Two deploy targets:** Next.js on Vercel + PartyKit on Cloudflare. Wire the PartyKit
-  host URL + a shared JWT secret as env vars on both.
-- **Metadata** (who talks to whom, when) is visible to Vercel + PartyKit even though
+- **Two deploy targets:** Next.js on Vercel + the Worker on Cloudflare. Wire the Worker's
+  host + a shared JWT secret as env vars on both. Deploy the Worker first when the
+  protocol changes.
+- **Metadata** (who talks to whom, when) is visible to Vercel + Cloudflare even though
   content is not. Document this; minimize what is logged.
 - **Lose passphrase ⇒ lose private key ⇒ lose persisted history.** By design; surfaced in
   the sign-up form. The encrypted key backup (added later) restores the key on a new
   device but still needs the passphrase.
 - **Conversation room ids** must be unguessable (hash a salted, sorted user-id pair) so
-  outsiders can't join a room; PartyKit `onConnect` must also authorize membership.
+  outsiders can't join a room; the Worker's `onConnect` must also authorize membership.
 - **DO storage limits:** fine for text ciphertext; for media, offload to object storage
   (R2/S3) and store only references.
 

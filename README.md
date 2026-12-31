@@ -13,7 +13,7 @@ One-to-one chat where messages, photos, voice notes and files are encrypted in t
 ## What it does
 
 - **Accounts by username.** You find someone by their exact username and send a request. A chat exists only after they accept; the server refuses to open a room for two people who have not connected.
-- **Encryption in the browser.** Each account has an ECDH P-256 key pair made by Web Crypto. Two people derive a shared AES-256-GCM key (ECDH, then HKDF salted with the conversation id). Message text and file bytes are encrypted with it before they leave the device.
+- **Encryption in the browser.** Each account has an ECDH P-256 key pair made by Web Crypto. Two people derive a shared AES-256-GCM key (ECDH, then HKDF salted with the conversation id). Message text, file bytes and a file's name, type and size are encrypted with it before they leave the device, and each message is bound to its id and sender, so the relay cannot move it or pass it off as the other person's.
 - **Keys you can check.** Each chat shows a 60-digit safety number, computed on your device from your own key and the key saved for your contact. The first key seen for a contact is pinned; if the server ever returns a different one, the chat is blocked with a warning until you accept it.
 - **Two modes per chat.** New chats start in **Normal**: like WhatsApp, every message is stored as ciphertext, so the history survives a reload and a new device. **Secure** keeps nothing: messages are relayed and not stored. Either person can switch a chat to Secure at once and chooses whether the saved history is cleared for both or kept. Going back to Normal needs the other person: "Save history" sends them a request, which shows in their conversation list and as a banner in the chat with Accept and Decline.
 - **Your passphrase stays on your device.** The browser derives a separate login secret from it (PBKDF2, salted with the username) and sends only that; the key that locks your private key comes from the passphrase by a different route, so the server cannot open your key backup. Accounts made before this send their passphrase once more at their next sign-in and are upgraded.
@@ -21,11 +21,13 @@ One-to-one chat where messages, photos, voice notes and files are encrypted in t
 - **A way back in.** Accounts have no email address, so there is no reset link. Instead, sign-up gives you a recovery code (also available later from the dashboard). With it, "Forgot your passphrase?" sets a new passphrase and keeps your key, contacts and saved history. You can also change the passphrase while signed in.
 - **Block and delete.** Blocking someone hides you from each other, stops their requests and closes the chat until you unblock them; they are not told. Deleting your account removes it, your key backup and recovery copy, and every chat you are in with what is stored for it; the people you talked to see that the chat was removed.
 - **Each chat has its own page** (`/chat/<id>`), so a reload or a shared tab opens it again.
+- **Search within a chat.** Runs on your device over the messages it has decrypted (text and file names), marks every match and jumps between them.
+- **Light and dark.** Follows the system setting; the button in the header picks light or dark instead and remembers it.
 - **Also:** photos, voice notes and files (encrypted, stored in R2), replies, reactions, edit, delete for everyone, disappearing messages, unread counts, profiles, restore on a new device from an encrypted key backup.
 
 ## What the server can and cannot see
 
-The server cannot read message text or the contents of files, and it never receives your passphrase (only a login secret derived from it, which cannot unlock your key). It can see who talks to whom and when, file names, types and sizes, reactions, and who is online. It stores an encrypted copy of your private key and never the key itself.
+The server cannot read message text, the contents of files or their names, types and sizes, and it never receives your passphrase (only a login secret derived from it, which cannot unlock your key). It can see who talks to whom and when, whether a message is text, a photo, a voice note or a file and roughly how big it is, reactions, and who is online. It stores an encrypted copy of your private key and never the key itself. Messages sent before file details were encrypted keep theirs in the clear.
 
 [SECURITY.md](SECURITY.md) has the full list, the limits of the design, and what is planned next. This is a portfolio project and has not had an independent security review.
 
@@ -90,7 +92,7 @@ npm run test:realtime      # needs `npm run party:dev` and the database from .en
 npm run test:api           # needs the Worker and the app; set APP_URL if not on :3000
 ```
 
-`npm test` runs without any server and is what CI runs, together with lint, both type checks and a production build ([.github/workflows/ci.yml](.github/workflows/ci.yml)). The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, the two modes and save requests, media, unread counts and previews, reactions, disappearing messages, edits, delivery to someone who was away and receipts, profiles, blocking and account deletion. The API checks cover tickets, recovery, sign-in with the login secret, the upgrade of older accounts, account deletion and the shared rate limit. One more check needs a Worker restart in the middle and is run by hand: `scripts/request-restart-check.ts` shows that a chat request to someone offline is still there afterwards (the steps are at the top of the file).
+`npm test` runs without any server. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs it with lint, both type checks and a production build, and in a second job runs the realtime and API checks against a local Worker and the built app, with placeholder secrets and a database file on the runner. `scripts/with-servers.ts` does that setup and works locally too: build first, then for example `npx tsx scripts/with-servers.ts npm run test:api` (it reads the same variables as the checks and accepts only a `file:` database). Dependabot opens update pull requests: npm weekly, GitHub Actions monthly, minor and patch updates grouped. The realtime checks drive a local Worker over WebSockets: presence, the request handshake, messaging, the two modes and save requests, media, unread counts and previews, reactions, disappearing messages, edits, delivery to someone who was away and receipts, profiles, blocking and account deletion. The API checks cover tickets, recovery, sign-in with the login secret, the upgrade of older accounts, account deletion and the shared rate limit. One more check needs a Worker restart in the middle and is run by hand: `scripts/request-restart-check.ts` shows that a chat request to someone offline is still there afterwards (the steps are at the top of the file).
 
 ## Deploying
 
@@ -102,13 +104,13 @@ Working and deployed: accounts, the request handshake, encrypted text and media,
 
 Known gaps, in the order they matter (details in [SECURITY.md](SECURITY.md) and [ROADMAP.md](ROADMAP.md)):
 
-- Messages are not authenticated beyond AES-GCM, and there is no forward secrecy.
-- File names, types and sizes are not encrypted.
+- The relay still decides the order and delivery of messages, and there is no forward secrecy.
+- Messages saved before the binding are still accepted without it.
 - Accounts from before the login secret send their passphrase once more, at their next sign-in.
 
 ## Design
 
-A custom look defined in [src/app/globals.css](src/app/globals.css): dark background, lime accent, monospace for identifiers, thin-bordered glass cards. Built mobile-first. The landing page opens with a small 3D scene of two people passing sealed messages through a relay ([src/components/landing/](src/components/landing/)). It loads after the page, only in browsers that can draw it, stops while scrolled out of view, and stands still for people who ask their system for reduced motion; without WebGL a flat drawing takes its place.
+A custom look defined in [src/app/globals.css](src/app/globals.css): dark background, lime accent, monospace for identifiers, thin-bordered glass cards. The light theme uses the same tokens with light values (a deeper green for accent text, the lime kept for fills). Built mobile-first. The landing page opens with a small 3D scene of two people passing sealed messages through a relay ([src/components/landing/](src/components/landing/)). It loads after the page, only in browsers that can draw it, stops while scrolled out of view, and stands still for people who ask their system for reduced motion; without WebGL a flat drawing takes its place.
 
 ## License
 
