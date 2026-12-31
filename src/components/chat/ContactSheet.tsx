@@ -1,11 +1,12 @@
 "use client";
 
 import { Dialog } from "radix-ui";
-import { BellOff, History, ShieldCheck, Timer, X } from "lucide-react";
+import { BellOff, Cake, History, ShieldCheck, Timer, UserRound, X } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { useLobby } from "@/lib/client/lobby";
 import { useProfile } from "@/lib/client/profile";
 import { formatTimer as formatDuration } from "@/lib/duration";
+import { GENDER_LABELS, formatDob } from "@/lib/profile-fields";
 
 /** "View @username": who this is, and how this chat is set up. */
 export default function ContactSheet({
@@ -58,6 +59,17 @@ export default function ContactSheet({
               @{username} · {online ? "online" : "offline"}
             </Dialog.Description>
           </div>
+
+          {(profile?.dob || profile?.gender) && (
+            <ul className="mt-5 flex flex-col divide-y divide-border-soft rounded-xl border border-border-soft text-sm">
+              {profile.dob && (
+                <Row icon={<Cake className="h-4 w-4 text-muted" />} label="Birthday" value={formatDob(profile.dob)} />
+              )}
+              {profile.gender && (
+                <Row icon={<UserRound className="h-4 w-4 text-muted" />} label="Gender" value={GENDER_LABELS[profile.gender]} />
+              )}
+            </ul>
+          )}
 
           <ul className="mt-5 flex flex-col divide-y divide-border-soft rounded-xl border border-border-soft text-sm">
             <Row

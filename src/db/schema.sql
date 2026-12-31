@@ -27,6 +27,13 @@ ALTER TABLE users ADD COLUMN avatar TEXT;       -- small base64 data URL (webp)
 -- server. The app also adds this column on first use.
 ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 1;
 
+-- Personal details, optional. Shown to others only while show_personal = 1;
+-- otherwise only the account itself reads them. The app also adds these
+-- columns on first use (src/lib/users.ts).
+ALTER TABLE users ADD COLUMN dob TEXT;            -- YYYY-MM-DD
+ALTER TABLE users ADD COLUMN gender TEXT;         -- male | female | trans | undisclosed
+ALTER TABLE users ADD COLUMN show_personal INTEGER NOT NULL DEFAULT 0;
+
 -- Encrypted key backup: the private key, wrapped client-side with a
 -- PBKDF2(passphrase)->AES-GCM key, so another device can restore it. Only this
 -- ciphertext is stored; the passphrase is not, and (for version 2 accounts) it

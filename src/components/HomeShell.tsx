@@ -3,12 +3,10 @@
 import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Settings } from "lucide-react";
 import { toast } from "sonner";
 import Brand from "@/components/Brand";
-import LogoutButton from "@/components/LogoutButton";
 import NotificationBell from "@/components/NotificationBell";
-import ProfileButton from "@/components/ProfileButton";
+import ProfileMenu from "@/components/ProfileMenu";
 import ThemeToggle from "@/components/ThemeToggle";
 import UnlockGate from "@/components/UnlockGate";
 import { LobbyProvider, useLobby } from "@/lib/client/lobby";
@@ -59,9 +57,8 @@ function Frame({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const onSettings = pathname === "/settings";
   // The home page is wider on large screens, with Online now beside the
-  // conversations; chat and settings keep the narrower column.
+  // conversations; chat, profile and settings keep the narrower column.
   const width = pathname === "/" ? "max-w-3xl lg:max-w-6xl" : "max-w-3xl";
   return (
     <div className="flex min-h-[100dvh] flex-col">
@@ -73,21 +70,7 @@ function Frame({
           <div className="flex items-center gap-1.5 sm:gap-2.5">
             <ThemeToggle />
             {live && <NotificationBell />}
-            <ProfileButton userId={userId} username={username} />
-            <LogoutButton />
-            <Link
-              href="/settings"
-              aria-label="Settings"
-              title="Settings"
-              aria-current={onSettings ? "page" : undefined}
-              className={`grid h-9 w-9 place-items-center rounded-full transition ${
-                onSettings
-                  ? "bg-surface-strong text-accent"
-                  : "text-muted hover:bg-surface-strong hover:text-foreground"
-              }`}
-            >
-              <Settings className="h-[1.15rem] w-[1.15rem]" aria-hidden />
-            </Link>
+            <ProfileMenu userId={userId} username={username} />
           </div>
         </div>
       </header>
