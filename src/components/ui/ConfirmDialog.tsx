@@ -9,7 +9,8 @@ import { TriangleAlert } from "lucide-react";
  * confirm() box. Built on Radix's AlertDialog, so focus moves into it, Escape
  * cancels, and screen readers announce it as an alert.
  *
- * `trigger` is the button that opens it; it is rendered as is.
+ * `trigger` is the button that opens it; it is rendered as is. Without one,
+ * pass `open` and `onOpenChange` (opened from a menu, for example).
  */
 export default function ConfirmDialog({
   trigger,
@@ -19,8 +20,12 @@ export default function ConfirmDialog({
   onConfirm,
   danger = false,
   children,
+  open,
+  onOpenChange,
 }: {
-  trigger: ReactElement;
+  trigger?: ReactElement;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   title: string;
   description: ReactNode;
   confirmLabel: string;
@@ -29,8 +34,8 @@ export default function ConfirmDialog({
   children?: ReactNode;
 }) {
   return (
-    <AlertDialog.Root>
-      <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>
+    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
+      {trigger && <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>}
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0 z-50 bg-black/65 backdrop-blur-sm" />
         <AlertDialog.Content className="dialog-content surface fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 bg-bg-elevated p-5 shadow-2xl">

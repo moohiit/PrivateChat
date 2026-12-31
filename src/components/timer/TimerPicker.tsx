@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Minus, Plus, Timer } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import TimerDial from "./TimerDial";
 import Roll from "./Roll";
 import {
@@ -11,7 +11,6 @@ import {
   SCALES,
   UNIT_ORDER,
   formatDial,
-  formatDuration,
   fromTtl,
   readout,
   stepBy,
@@ -20,8 +19,8 @@ import {
 } from "@/lib/duration";
 
 /**
- * The "Custom" disappearing timer: a button in the timer bar that opens a
- * circular dial. The dial is one continuous control from 5 seconds to 30 days:
+ * The "Custom" disappearing timer: a panel with a circular dial, opened from
+ * the chat menu (Disappearing messages › Custom) or the header countdown. The dial is one continuous control from 5 seconds to 30 days:
  * it rolls from seconds into minutes, hours and days by itself as it turns.
  * The Sec/Min/Hours/Days buttons follow it (the highlight slides to the unit
  * the dial is in) and also drive it: a button switches the dial to that unit,
@@ -38,7 +37,7 @@ import {
  *  - When the window has room beside the chat panel, the picker opens there,
  *    just outside the panel's right edge, level with the button and lifted a
  *    little, so it covers none of the conversation.
- *  - Otherwise (phones, narrow windows) it opens above or below the button.
+ *  - Otherwise (phones, narrow windows) it opens below the anchor.
  * Either way it is shifted to stay fully on screen, and it closes on Escape,
  * outside click, Cancel and Apply.
  */
@@ -58,26 +57,27 @@ const LIFT = 96;
 type Measurable = { getBoundingClientRect(): DOMRect };
 export default function TimerPicker({
   current,
-  active,
-  disabled,
   connected,
   onApply,
+  open,
+  onOpenChange: setOpen,
+  anchorRef,
 }: {
   /** The conversation's saved timer (ms, 0 = off), as the server reports it. */
   current: number;
-  /** The saved timer is a custom one (not one of the bar's presets). */
-  active: boolean;
-  disabled: boolean;
   connected: boolean;
   onApply: (ttl: number) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** What the panel opens from (the chat header's menu button). */
+  anchorRef: React.RefObject<HTMLElement | null>;
 }) {
-  const [open, setOpen] = useState(false);
   /** The selection, in seconds, and which way it last moved (for the readout's roll). */
   const [sel, setSel] = useState(() => ({ seconds: fromTtl(current), dir: 1 }));
   /** Width when open beside the chat panel; null = open at the button. */
   const [besideWidth, setBesideWidth] = useState<number | null>(null);
   const beside = besideWidth !== null;
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = anchorRef;
   /**
    * A point on the chat panel's right edge, level with the button. Measured on
    * every read, so the picker follows a resize or scroll while open.
@@ -93,6 +93,13 @@ export default function TimerPicker({
     },
   });
 
+  /** The anchor itself, when the picker opens at it. */
+  const atAnchor = useRef<Measurable>({
+    getBoundingClientRect() {
+      return triggerRef.current?.getBoundingClientRect() ?? new DOMRect();
+    },
+  });
+
   /** The width the picker can have beside the chat panel, or null if too narrow. */
   function roomBeside(): number | null {
     const panel = triggerRef.current
@@ -104,14 +111,22 @@ export default function TimerPicker({
     return room >= PANEL_MIN_W ? Math.min(PANEL_MAX_W, Math.floor(room)) : null;
   }
 
-  function onOpenChange(next: boolean) {
-    // Each opening starts from the saved timer, so Cancel leaves no trace.
-    if (next) {
+  // Each opening starts from the saved timer, so Cancel leaves no trace.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
       setSel({ seconds: fromTtl(current), dir: 1 });
-      setBesideWidth(roomBeside());
+      setBesideWidth(null);
     }
-    setOpen(next);
   }
+  // Where it fits is measured once per opening, on the next frame.
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => setBesideWidth(roomBeside()));
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const { value, unit } = readout(sel.seconds);
   const ttl = toTtl(sel.seconds);
@@ -131,28 +146,11 @@ export default function TimerPicker({
   }
 
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
-      {beside && <Popover.Anchor virtualRef={sideAnchor} />}
-      <Popover.Trigger asChild>
-        <button
-          ref={triggerRef}
-          disabled={disabled}
-          aria-pressed={active}
-          aria-label={
-            active ? `Custom timer: ${formatDuration(current)}. Change` : "Set a custom timer"
-          }
-          className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs tabular-nums transition-colors disabled:opacity-40 data-[state=open]:ring-1 data-[state=open]:ring-accent/60 ${
-            active ? "bg-accent-fill font-semibold text-accent-ink" : "btn-ghost"
-          }`}
-        >
-          <Timer className="h-3 w-3 shrink-0" aria-hidden />
-          {active ? formatDuration(current) : "Custom"}
-        </button>
-      </Popover.Trigger>
-
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Anchor virtualRef={beside ? sideAnchor : atAnchor} />
       <Popover.Portal>
         <Popover.Content
-          side={beside ? "right" : "top"}
+          side={beside ? "right" : "bottom"}
           align={beside ? "start" : "end"}
           alignOffset={beside ? -LIFT : 0}
           sideOffset={beside ? SIDE_GAP : 8}
