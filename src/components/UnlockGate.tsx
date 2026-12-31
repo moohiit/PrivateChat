@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ensureUnlockedKey,
   unlockIdentity,
@@ -18,10 +18,13 @@ export default function UnlockGate({
   userId,
   username,
   children,
+  frame = (content) => content,
 }: {
   userId: string;
   username: string;
-  children: React.ReactNode;
+  children: ReactNode;
+  /** Wraps what is shown while the key is not unlocked yet (the page frame). */
+  frame?: (content: ReactNode) => ReactNode;
 }) {
   const [status, setStatus] = useState<UnlockStatus | "checking">("checking");
   const [password, setPassword] = useState("");
@@ -55,15 +58,15 @@ export default function UnlockGate({
   if (status === "ready") return <>{children}</>;
 
   if (status === "checking") {
-    return (
+    return frame(
       <div className="flex items-center justify-center py-20 text-sm text-faint">
         Unlocking your keys…
-      </div>
+      </div>,
     );
   }
 
   if (status === "no-key") {
-    return (
+    return frame(
       <div className="surface mx-auto w-full max-w-sm p-6 text-center">
         <h2 className="text-lg font-semibold">No key found for this account</h2>
         <p className="mt-2 text-sm text-muted">
@@ -76,12 +79,12 @@ export default function UnlockGate({
           uploads the encrypted backup, and this device can then restore the
           key with your passphrase.
         </p>
-      </div>
+      </div>,
     );
   }
 
   // needs-passphrase
-  return (
+  return frame(
     <form onSubmit={onUnlock} className="surface mx-auto w-full max-w-sm p-6">
       <h2 className="text-lg font-semibold">Unlock your keys</h2>
       <p className="mt-2 text-sm text-muted">
@@ -107,6 +110,6 @@ export default function UnlockGate({
       >
         {busy ? "Unlocking…" : "Unlock"}
       </button>
-    </form>
+    </form>,
   );
 }

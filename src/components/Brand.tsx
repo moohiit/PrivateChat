@@ -4,8 +4,11 @@
  */
 export default function Brand({
   size = "md",
+  compact = false,
 }: {
   size?: "sm" | "md" | "lg";
+  /** Show only the glyph on narrow screens. */
+  compact?: boolean;
 }) {
   const glyph =
     size === "lg" ? "h-9 w-9" : size === "sm" ? "h-6 w-6" : "h-7 w-7";
@@ -36,7 +39,9 @@ export default function Brand({
           <path d="M12 12.6V15" />
         </svg>
       </span>
-      <span className={`${text} font-semibold tracking-tight`}>
+      <span
+        className={`${text} font-semibold tracking-tight ${compact ? "hidden min-[400px]:inline" : ""}`}
+      >
         <span className="identifier text-accent">private</span>
         <span className="identifier text-faint">://</span>
         <span className="text-foreground">chat</span>
