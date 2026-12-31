@@ -11,10 +11,11 @@ import { useLobby } from "@/lib/client/lobby";
 import { openChat } from "@/lib/client/chat-route";
 import { previewLine } from "@/lib/client/preview-line";
 import { useProfile } from "@/lib/client/profile";
+import { useChatPrefs } from "@/lib/client/chat-prefs";
 
 /**
  * Header bell: incoming chat requests (accept, decline or block right here),
- * conversations with new messages, requests to save a Secure chat's history,
+ * conversations with new messages (except muted ones), requests to save a Secure chat's history,
  * and a reminder when the account has no recovery code.
  */
 export default function NotificationBell() {
@@ -33,6 +34,7 @@ export default function NotificationBell() {
   const router = useRouter();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const { muted } = useChatPrefs();
 
   // The chat on screen is being read: its messages are not news.
   const current = pathname.startsWith("/chat/")
@@ -42,8 +44,13 @@ export default function NotificationBell() {
   const others = conversations.filter(
     (c) => c.conversationId !== current && !blockedIds.has(c.peer.userId),
   );
+  // Muted chats keep their unread count in the list, but not here.
   const unread = others
-    .filter((c) => (activity[c.conversationId]?.unread ?? 0) > 0)
+    .filter(
+      (c) =>
+        !muted.includes(c.conversationId) &&
+        (activity[c.conversationId]?.unread ?? 0) > 0,
+    )
     .sort(
       (a, b) =>
         (activity[b.conversationId]?.lastAt ?? 0) -

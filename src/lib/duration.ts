@@ -156,3 +156,8 @@ export function formatDuration(ms: number): string {
   if (s) parts.push(`${s}s`);
   return parts.slice(0, 2).join(" ");
 }
+
+/** A disappearing timer as the chat shows it: "24h" for a day, else as formatDuration. */
+export function formatTimer(ms: number): string {
+  return ms === 86_400_000 ? "24h" : formatDuration(ms);
+}
