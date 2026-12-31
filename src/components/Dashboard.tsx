@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Search } from "lucide-react";
+import { BellOff, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import {
   useLobby,
@@ -14,6 +14,7 @@ import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useProfile } from "@/lib/client/profile";
 import { openChat } from "@/lib/client/chat-route";
+import { useChatPrefs } from "@/lib/client/chat-prefs";
 import type { Conversation, SaveRequestState } from "@/lib/protocol";
 
 /**
@@ -254,8 +255,10 @@ function ConversationsCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
       (activity[b.conversationId]?.lastAt ?? 0) -
       (activity[a.conversationId]?.lastAt ?? 0),
   );
-  const totalUnread = Object.values(activity).reduce(
-    (n, a) => n + (a?.unread ?? 0),
+  const { muted } = useChatPrefs();
+  // The card's badge leaves out muted chats; each row still shows its count.
+  const totalUnread = Object.entries(activity).reduce(
+    (n, [id, a]) => (muted.includes(id) ? n : n + (a?.unread ?? 0)),
     0,
   );
   return (
@@ -280,6 +283,7 @@ function ConversationsCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
               activity={activity[c.conversationId]}
               saveRequest={saveRequests[c.conversationId]}
               blocked={blockedIds.has(c.peer.userId)}
+              muted={muted.includes(c.conversationId)}
               selfUserId={selfUserId}
               onOpen={() => onOpen(c)}
               onAcceptKey={() => acceptKeyChange(c.conversationId)}
@@ -307,6 +311,7 @@ function ConversationRow({
   activity,
   saveRequest,
   blocked = false,
+  muted = false,
   selfUserId,
   onOpen,
   onAcceptKey,
@@ -318,6 +323,7 @@ function ConversationRow({
   activity?: ConvActivity;
   saveRequest?: SaveRequestState;
   blocked?: boolean;
+  muted?: boolean;
   selfUserId: string;
   onOpen: () => void;
   onAcceptKey: () => void;
@@ -368,6 +374,9 @@ function ConversationRow({
               >
                 {name}
               </span>
+              {muted && (
+                <BellOff className="h-3 w-3 shrink-0 text-faint" aria-label="muted" />
+              )}
               {online && (
                 <span
                   className="dot dot-live h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
@@ -384,7 +393,7 @@ function ConversationRow({
           {unread > 0 && (
             <span
               aria-label={`${unread} unread`}
-              className="grid h-5 min-w-5 place-items-center rounded-full bg-accent-fill px-1.5 text-[0.65rem] font-semibold text-accent-ink"
+              className={`grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-[0.65rem] font-semibold ${muted ? "bg-surface-strong text-muted" : "bg-accent-fill text-accent-ink"}`}
             >
               {unread > 99 ? "99+" : unread}
             </span>
