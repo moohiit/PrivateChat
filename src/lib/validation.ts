@@ -97,5 +97,18 @@ export const deleteAccountSchema = z.object({
   password: passwordSchema.optional(),
 }).refine(needsSecret, SECRET_REQUIRED);
 
+/**
+ * Change the @username: the new name, the current login secret (derived with
+ * the old name) and the login secret for the new name. The login secret is
+ * salted with the username, so the hash is replaced with the name.
+ */
+export const changeUsernameSchema = z.object({
+  username: usernameSchema,
+  currentLoginSecret: loginSecretSchema.optional(),
+  currentPassword: passwordSchema.optional(),
+  loginSecret: loginSecretSchema.optional(),
+}).refine((v) => !!(v.currentLoginSecret || v.currentPassword), SECRET_REQUIRED)
+  .refine((v) => !!(v.loginSecret || v.currentPassword), SECRET_REQUIRED);
+
 export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;

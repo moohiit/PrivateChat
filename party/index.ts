@@ -4,6 +4,7 @@ import {
   verifyContactCheckToken,
   verifyConversationTicket,
   verifyDeleteUserToken,
+  verifyRenameUserToken,
 } from "./auth";
 import { handleMedia } from "./media";
 import type { Env } from "./env";
@@ -66,6 +67,24 @@ async function deleteUser(request: Request, env: Env): Promise<Response> {
   return json({ ok: true, conversations: removed });
 }
 
+/**
+ * POST /internal/rename-user: the Next.js API changed an account's @username.
+ * The lobby rewrites the copies of the name it keeps and tells who can see it.
+ */
+async function renameUser(request: Request, env: Env): Promise<Response> {
+  const header = request.headers.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  let claims;
+  try {
+    claims = await verifyRenameUserToken(token, env.JWT_SECRET);
+  } catch {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const lobby = await getServerByName(env.Lobby, "main");
+  await lobby.renameUser(claims.userId, claims.username);
+  return json({ ok: true });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
@@ -76,6 +95,9 @@ export default {
     }
     if (pathname === "/internal/delete-user" && request.method === "POST") {
       return deleteUser(request, env);
+    }
+    if (pathname === "/internal/rename-user" && request.method === "POST") {
+      return renameUser(request, env);
     }
 
     // Encrypted media (R2) endpoints — handled before realtime routing.
