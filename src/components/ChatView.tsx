@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import {
   useChat,
   type ChatMessage,
@@ -32,6 +33,41 @@ function mediaLabel(m: ChatMessage): string {
   if (k === "file") return `📎 ${m.image?.media?.name ?? "File"}`;
   if (m.image) return "📷 Photo";
   return "message";
+}
+
+/**
+ * Search within the chat: a case-insensitive pattern for the query, or null
+ * when there is none. It runs over the messages this device has decrypted
+ * (their text and file names); nothing is sent anywhere.
+ */
+function searchPattern(query: string): RegExp | null {
+  const q = query.trim();
+  if (!q) return null;
+  return new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+}
+
+function searchableText(m: ChatMessage): string {
+  const name = m.image?.media?.kind === "file" ? m.image.media.name : undefined;
+  return name ? `${m.text}\n${name}` : m.text;
+}
+
+/** Text with every match of `pattern` marked. */
+function Highlighted({ text, pattern }: { text: string; pattern: RegExp | null }) {
+  if (!pattern) return <>{text}</>;
+  const parts = text.split(new RegExp(`(${pattern.source})`, "giu"));
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <mark key={i} className="rounded-sm bg-[var(--highlight)] text-inherit">
+            {part}
+          </mark>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
 }
 
 function fmtBytes(n: number): string {
@@ -147,6 +183,10 @@ export default function ChatView({
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  // Which match is shown, counted back from the newest one.
+  const [matchBack, setMatchBack] = useState(0);
 
   const [recording, setRecording] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
@@ -159,9 +199,42 @@ export default function ChatView({
 
   const byId = new Map(messages.map((m) => [m.id, m]));
 
+  const pattern = searchOpen ? searchPattern(query) : null;
+  const matches = pattern
+    ? messages.filter((m) => pattern.test(searchableText(m))).map((m) => m.id)
+    : [];
+  const back = Math.min(matchBack, Math.max(matches.length - 1, 0));
+  const currentMatch = matches.length ? matches[matches.length - 1 - back] : null;
+
+  // Stay at the newest message, except while a search result is being shown.
+  const searching = pattern !== null;
   useEffect(() => {
+    if (searching) return;
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
-  }, [messages, peerTyping]);
+  }, [messages, peerTyping, searching]);
+
+  // Bring the current match into view.
+  useEffect(() => {
+    if (!currentMatch) return;
+    scrollRef.current
+      ?.querySelector(`[data-message-id="${CSS.escape(currentMatch)}"]`)
+      ?.scrollIntoView({ block: "center" });
+  }, [currentMatch]);
+
+  function closeSearch() {
+    setSearchOpen(false);
+    setQuery("");
+    setMatchBack(0);
+  }
+
+  // Older = further back; newer = toward the latest message.
+  function stepMatch(older: boolean) {
+    if (matches.length === 0) return;
+    setMatchBack((b) => {
+      const cur = Math.min(b, matches.length - 1);
+      return older ? (cur + 1) % matches.length : (cur - 1 + matches.length) % matches.length;
+    });
+  }
 
   useEffect(() => {
     replyToRef.current = replyTo;
@@ -369,6 +442,17 @@ export default function ChatView({
               </p>
             </div>
             <button
+              onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+              aria-label={searchOpen ? "Close search" : "Search this chat"}
+              aria-expanded={searchOpen}
+              title="Search this chat"
+              className={`btn-ghost grid h-8 w-8 shrink-0 place-items-center rounded-lg ${
+                searchOpen ? "border-accent text-accent" : ""
+              }`}
+            >
+              <Search className="h-4 w-4" aria-hidden />
+            </button>
+            <button
               onClick={() => setSelecting(true)}
               disabled={messages.length === 0}
               className="btn-ghost rounded-lg px-3 py-1.5 text-xs disabled:opacity-40"
@@ -393,6 +477,62 @@ export default function ChatView({
           </>
         )}
       </header>
+
+      {searchOpen && (
+        <div role="search" className="flex items-center gap-2 border-b border-border-soft px-4 py-2">
+          <input
+            autoFocus
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setMatchBack(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                stepMatch(!e.shiftKey);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                closeSearch();
+              }
+            }}
+            placeholder="Search messages"
+            aria-label="Search messages in this chat"
+            className="field min-w-0 flex-1 px-3 py-1.5 text-base text-foreground sm:text-sm"
+            autoComplete="off"
+          />
+          <span aria-live="polite" className="identifier w-16 shrink-0 text-center text-xs text-faint">
+            {pattern ? (matches.length ? `${matches.length - back} of ${matches.length}` : "none") : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => stepMatch(true)}
+            disabled={matches.length < 2}
+            aria-label="Older match"
+            className="btn-ghost grid h-8 w-8 shrink-0 place-items-center rounded-lg disabled:opacity-40"
+          >
+            <ChevronUp className="h-4 w-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => stepMatch(false)}
+            disabled={matches.length < 2}
+            aria-label="Newer match"
+            className="btn-ghost grid h-8 w-8 shrink-0 place-items-center rounded-lg disabled:opacity-40"
+          >
+            <ChevronDown className="h-4 w-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={closeSearch}
+            aria-label="Close search"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-faint hover:text-foreground"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+      )}
 
       <ChatModeBar
         mode={mode}
@@ -422,7 +562,7 @@ export default function ChatView({
               aria-pressed={disappearTtl === opt.ttl}
               className={`rounded-md px-2 py-1 text-xs disabled:opacity-40 ${
                 disappearTtl === opt.ttl
-                  ? "bg-accent font-semibold text-accent-ink"
+                  ? "bg-accent-fill font-semibold text-accent-ink"
                   : "btn-ghost"
               }`}
             >
@@ -495,6 +635,8 @@ export default function ChatView({
             onReply={() => setReplyTo(m)}
             onReact={(emoji) => react(m.id, emoji)}
             onEdit={() => startEdit(m)}
+            highlight={pattern}
+            current={m.id === currentMatch}
           />
         ))}
         {peerTyping && (
@@ -669,6 +811,8 @@ function Bubble({
   onReply,
   onReact,
   onEdit,
+  highlight,
+  current,
 }: {
   m: ChatMessage;
   selecting: boolean;
@@ -680,6 +824,10 @@ function Bubble({
   onReply: () => void;
   onReact: (emoji: string) => void;
   onEdit: () => void;
+  /** Search in progress: matches in the text are marked. */
+  highlight: RegExp | null;
+  /** This is the search result being shown. */
+  current: boolean;
 }) {
   const [menu, setMenu] = useState(false);
 
@@ -715,9 +863,9 @@ function Bubble({
       <div
         className={`w-fit min-w-0 overflow-hidden rounded-2xl text-sm leading-relaxed ${
           m.mine
-            ? "rounded-br-sm bg-accent text-accent-ink"
+            ? "rounded-br-sm bg-accent-fill text-accent-ink"
             : "rounded-bl-sm bg-surface-strong text-foreground"
-        } ${selected ? "ring-2 ring-accent" : ""}`}
+        } ${selected ? "ring-2 ring-accent" : current ? "ring-2 ring-secondary" : ""}`}
       >
         {quoted && (
           <div className="border-l-2 border-current/40 bg-black/15 px-3 py-1.5">
@@ -733,11 +881,14 @@ function Bubble({
             mine={m.mine}
             alt={`Photo from @${peerUsername}`}
             onDownload={download}
+            highlight={highlight}
           />
         )}
         <div className={`px-3 ${m.image && !m.text ? "py-1.5" : "py-2"}`}>
           {m.text && (
-            <p className="whitespace-pre-wrap break-words">{m.text}</p>
+            <p className="whitespace-pre-wrap break-words">
+              <Highlighted text={m.text} pattern={highlight} />
+            </p>
           )}
           <span
             className={`mt-0.5 flex items-center justify-end gap-1 text-[0.65rem] ${
@@ -841,6 +992,7 @@ function Bubble({
 
   return (
     <div
+      data-message-id={m.id}
       className={`flex items-end gap-1.5 ${
         m.mine ? "justify-end" : "justify-start"
       } ${selecting ? "cursor-pointer" : ""}`}
@@ -851,7 +1003,7 @@ function Bubble({
           aria-hidden
           className={`mb-2 grid h-4 w-4 shrink-0 place-items-center rounded-full border text-[0.6rem] ${
             selected
-              ? "border-accent bg-accent text-accent-ink"
+              ? "border-accent bg-accent-fill text-accent-ink"
               : "border-border-strong"
           }`}
         >
@@ -934,7 +1086,6 @@ function AudioPlayer({
         onError={(e) => setErr(e.currentTarget.error?.code ?? -1)}
         onPlay={() => setErr(null)}
         className="h-9 w-full"
-        style={{ colorScheme: "dark" }}
       />
       {err !== null && (
         <button
@@ -957,11 +1108,13 @@ function MediaBlock({
   mine,
   alt,
   onDownload,
+  highlight,
 }: {
   media: NonNullable<ChatMessage["image"]>;
   mine: boolean;
   alt: string;
   onDownload: () => void;
+  highlight: RegExp | null;
 }) {
   if (media.media?.kind === "file") {
     const name = media.media.name ?? "file";
@@ -980,7 +1133,9 @@ function MediaBlock({
           📄
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm">{name}</p>
+          <p className="truncate text-sm">
+            <Highlighted text={name} pattern={highlight} />
+          </p>
           <p className={`truncate text-[0.65rem] ${sub}`}>
             {media.status === "error"
               ? "couldn't load"
@@ -1008,7 +1163,7 @@ function MediaBlock({
   if (media.status === "loading" && !media.url) {
     return (
       <div
-        className={`grid place-items-center bg-black/30 text-xs text-faint ${
+        className={`grid place-items-center bg-inset text-xs text-faint ${
           isAudio ? "h-12 w-48" : "h-40 w-56"
         }`}
       >
@@ -1019,7 +1174,7 @@ function MediaBlock({
   if (media.status === "error") {
     return (
       <div
-        className={`grid place-items-center bg-black/30 text-xs text-danger ${
+        className={`grid place-items-center bg-inset text-xs text-danger ${
           isAudio ? "h-12 w-48" : "h-40 w-56"
         }`}
       >
