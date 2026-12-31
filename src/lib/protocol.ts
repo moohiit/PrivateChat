@@ -1,9 +1,9 @@
 /**
  * Wire protocol shared between the browser and the realtime Worker.
  * Imported by both `src/**` (client) and `party/**` (server, via relative path).
- * All payloads are JSON. Message text and media bytes travel as ciphertext;
- * everything else in these types (ids, times, media name/type/size, reactions)
- * is readable by the Worker.
+ * All payloads are JSON. Message text, media bytes and (since message format
+ * 2) media details travel as ciphertext; everything else in these types (ids,
+ * times, the kind of media, reactions) is readable by the Worker.
  */
 
 export type PresenceUser = {
@@ -39,6 +39,11 @@ export type PreviewKind = "text" | "image" | "audio" | "file" | "media";
 export type ConversationPreview = {
   kind: PreviewKind;
   from: string; // sender user id ("" for records that predate this field)
+  /**
+   * The message id, which the ciphertext is bound to. Absent for records that
+   * predate ids and from Workers before this field.
+   */
+  id?: string;
   ciphertext?: string;
   iv?: string;
 };
@@ -117,8 +122,16 @@ export type ReceiptState = "delivered" | "read";
 
 /**
  * Reference to an encrypted blob (photo, voice note or file) stored in R2. The
- * bytes are AES-GCM-encrypted client-side. The fields below are NOT encrypted:
- * the Worker can read the type, size, dimensions, duration and file name.
+ * bytes are AES-GCM-encrypted client-side.
+ *
+ * Message format 2 (media messages that also carry a ciphertext): the type,
+ * size, file name, dimensions and duration are encrypted into the message's
+ * ciphertext (see sealMediaDetails in src/lib/crypto/conversation.ts) and the
+ * bytes are bound to the message id and sender. On the wire `mime` is then
+ * SEALED_MEDIA_MIME, `size` is 0 and the optional fields are absent, so the
+ * Worker sees only the object id, the IV and the kind. Older messages carry
+ * every field below in the clear; browsers fill them in from the sealed
+ * details after decrypting.
  */
 export type MediaRef = {
   id: string; // R2 object id (within the conversation)
@@ -132,9 +145,13 @@ export type MediaRef = {
   name?: string; // files: original filename
 };
 
+/** The `mime` a format-2 media message shows the Worker. */
+export const SEALED_MEDIA_MIME = "application/octet-stream";
+
 /**
- * A persisted message stored in DO storage. The text is ciphertext; sender,
- * times, the media reference and reactions are stored in the clear.
+ * A persisted message stored in DO storage. The text (or a media message's
+ * sealed details) is ciphertext; sender, times, the media reference and
+ * reactions are stored in the clear.
  */
 export type StoredMessage = {
   id: string;

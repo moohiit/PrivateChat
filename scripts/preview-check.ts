@@ -58,6 +58,8 @@ function main() {
     "saving on: browser copy carries the ciphertext",
     toPublicPreview(on).ciphertext === "ENC" && toPublicPreview(on).iv === "IV",
   );
+  // The ciphertext is bound to its message id, so the browser needs the id.
+  check("browser copy carries the message id", toPublicPreview(on).id === on.id && !!on.id);
 
   // 3) kinds: the list can say "Photo", "Voice message", "File" without content.
   const media = (kind?: "image" | "audio" | "file") => ({

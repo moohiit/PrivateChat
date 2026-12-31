@@ -37,10 +37,14 @@ import { buildPreview, type StoredPreview } from "./preview";
  * Receipts (rcpt:<id>) are kept for stored messages, so the history a member
  * loads shows whether each of their messages was delivered or seen.
  *
- * What this room can read: message text and media bytes are ciphertext (it has
- * no keys). Sender, timing, message ids, media name/type/size and reactions are
- * visible to it, and it is trusted to relay them honestly: nothing binds a
- * ciphertext to its sender, order, edit or delete beyond AES-GCM itself.
+ * What this room can read: message text, media bytes and (for messages from
+ * current clients) media details are ciphertext (it has no keys). Sender,
+ * timing, message ids, the kind of media and reactions are visible to it.
+ * Current clients bind each ciphertext to its conversation, message id and
+ * sender (AES-GCM additional data), so moving one to another id or sender
+ * makes it fail to decrypt. The room is still trusted with order, timing,
+ * receipts, reactions and deletes; it could re-send a message unchanged, or
+ * move one saved before the binding.
  */
 
 type ConnState = { userId: string; username: string; peerId: string };

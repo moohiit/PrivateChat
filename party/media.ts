@@ -6,7 +6,9 @@ import type { Env } from "./env";
  * Encrypted-media endpoints on the Worker (R2-backed). The browser uploads
  * bytes (photo, voice note, file) that were encrypted client-side with the
  * conversation key, so the objects in R2 are ciphertext. File name, type and
- * size are not part of the object; they travel in the clear with the message.
+ * size are not part of the object. Current clients encrypt them into the
+ * message; older ones sent them in the clear. The object's length still shows
+ * roughly how big the file is.
  * Access is authorized by the conversation ticket (same token as the
  * WebSocket), scoped to the ticket's conversation id.
  *

@@ -139,9 +139,13 @@ export function previewAfterChange(
   return replacement;
 }
 
-/** The shape sent to browsers. */
+/**
+ * The shape sent to browsers. The message id goes along because the
+ * ciphertext is bound to it: the browser needs it to decrypt the preview.
+ */
 export function toPublicPreview(p: StoredPreview): ConversationPreview {
   const out: ConversationPreview = { kind: p.kind, from: p.from };
+  if (p.id) out.id = p.id;
   if (p.ciphertext && p.iv) {
     out.ciphertext = p.ciphertext;
     out.iv = p.iv;
