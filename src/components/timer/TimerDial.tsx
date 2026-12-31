@@ -336,15 +336,15 @@ export default function TimerDial({
           cx={C}
           cy={C}
           r={R_SECTOR}
-          className="fill-accent"
+          className="fill-accent-fill"
           opacity={lapStart > 0 ? 0.2 : 0}
           style={{ transition: "opacity 240ms ease-out" }}
         />
         {sector > 0.01 &&
           (sector >= 359.99 ? (
-            <circle cx={C} cy={C} r={R_SECTOR} className="fill-accent" opacity={0.92} />
+            <circle cx={C} cy={C} r={R_SECTOR} className="fill-accent-fill" opacity={0.92} />
           ) : (
-            <path d={sectorPath(sector)} className="fill-accent" opacity={0.92} />
+            <path d={sectorPath(sector)} className="fill-accent-fill" opacity={0.92} />
           ))}
 
         {/* Hand + knob */}

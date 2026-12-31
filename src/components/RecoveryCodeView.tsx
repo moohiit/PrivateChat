@@ -66,7 +66,7 @@ export default function RecoveryCodeView({
       </div>
 
       <div
-        className="identifier select-all whitespace-nowrap rounded-xl border border-border-strong bg-black/40 px-3 py-4 text-center text-[0.95rem] tracking-wider text-accent sm:text-base"
+        className="identifier select-all whitespace-nowrap rounded-xl border border-border-strong bg-inset px-3 py-4 text-center text-[0.95rem] tracking-wider text-accent sm:text-base"
         aria-label="Recovery code"
       >
         {code}

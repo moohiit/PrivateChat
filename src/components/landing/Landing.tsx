@@ -13,6 +13,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import Brand from "@/components/Brand";
+import ThemeToggle from "@/components/ThemeToggle";
 import CipherStrip from "./CipherStrip";
 import Hero3D from "./Hero3D";
 import LandingMotion from "./LandingMotion";
@@ -124,6 +125,7 @@ export default function Landing() {
             >
               Create account
             </Link>
+            <ThemeToggle />
           </div>
         </div>
       </header>

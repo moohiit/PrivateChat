@@ -105,7 +105,7 @@ function Card({
             {title}
           </h2>
           {badge !== undefined && (
-            <span className="grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-[0.65rem] font-semibold text-accent-ink">
+            <span className="grid h-5 min-w-5 place-items-center rounded-full bg-accent-fill px-1.5 text-[0.65rem] font-semibold text-accent-ink">
               {badge}
             </span>
           )}
@@ -141,7 +141,7 @@ function VisibilityCard() {
         aria-label="Toggle public discoverability"
         onClick={() => setVisibility(!visible)}
         className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-          visible ? "bg-accent" : "bg-surface-strong"
+          visible ? "bg-accent-fill" : "bg-surface-strong"
         }`}
       >
         <span
@@ -540,7 +540,7 @@ function ConversationRow({
           {unread > 0 && (
             <span
               aria-label={`${unread} unread`}
-              className="grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-[0.65rem] font-semibold text-accent-ink"
+              className="grid h-5 min-w-5 place-items-center rounded-full bg-accent-fill px-1.5 text-[0.65rem] font-semibold text-accent-ink"
             >
               {unread > 99 ? "99+" : unread}
             </span>
@@ -606,7 +606,7 @@ function ConversationRow({
       )}
 
       {open && status === "ready" && crypto?.safetyNumber && (
-        <div className="mt-3 rounded-lg border border-border-soft bg-black/30 p-3">
+        <div className="mt-3 rounded-lg border border-border-soft bg-inset p-3">
           <p className="mb-2 text-xs leading-relaxed text-faint">
             Compare this number with @{username} over another channel (a call,
             in person). It is computed on this device from your own key and the

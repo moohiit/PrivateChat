@@ -45,7 +45,7 @@ export default function CipherStrip() {
   return (
     <div className="surface grid grid-cols-1 items-stretch gap-3 p-4 sm:grid-cols-[1fr_auto_1.15fr_auto_1fr] sm:gap-2 sm:p-5">
       <Column icon={<User className="h-3.5 w-3.5" />} label="you type">
-        <span className="rounded-xl rounded-bl-sm bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink">
+        <span className="rounded-xl rounded-bl-sm bg-accent-fill px-3 py-1.5 text-sm font-medium text-accent-ink">
           {line}
         </span>
       </Column>

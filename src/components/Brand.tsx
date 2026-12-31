@@ -19,7 +19,7 @@ export default function Brand({
   return (
     <span className="inline-flex items-center gap-2.5 select-none">
       <span
-        className={`${glyph} grid place-items-center rounded-[0.5rem] bg-accent text-accent-ink shadow-[0_0_24px_-6px_var(--accent-glow)]`}
+        className={`${glyph} grid place-items-center rounded-[0.5rem] bg-accent-fill text-accent-ink shadow-[0_0_24px_-6px_var(--accent-glow)]`}
         aria-hidden
       >
         <svg

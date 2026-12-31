@@ -187,7 +187,7 @@ function GoSecureDialog({
               onClick={() => onChoose(clear)}
               className={
                 clear
-                  ? "rounded-lg bg-danger px-4 py-2 text-sm font-semibold text-black transition-opacity hover:opacity-90"
+                  ? "rounded-lg bg-danger px-4 py-2 text-sm font-semibold text-danger-ink transition-opacity hover:opacity-90"
                   : "btn-accent rounded-lg px-4 py-2 text-sm font-semibold"
               }
             >

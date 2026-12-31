@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { useResolvedTheme } from "@/components/ThemeToggle";
 
 /**
  * The landing page's 3D piece: two people (the orbiting dots) passing sealed
@@ -17,6 +18,15 @@ import * as THREE from "three";
 
 const ACCENT = "#b6ff3c";
 const SECONDARY = "#6ee7ff";
+
+/**
+ * On the light theme the glows (added light) barely show, so the body is
+ * pale and the lines are drawn darker and stronger.
+ */
+const LOOK = {
+  dark: { body: "#0a1210", cage: ACCENT, shell: "#ffffff", shellOpacity: 0.1, orbitOpacity: 0.14, accent: ACCENT, secondary: SECONDARY },
+  light: { body: "#e6eedc", cage: "#4f8a00", shell: "#12170f", shellOpacity: 0.12, orbitOpacity: 0.4, accent: "#5f9e00", secondary: "#0090b0" },
+} as const;
 const PACKETS = 16;
 const DUST = 420;
 /** The scene starts a little way into its loop, where it looks best. */
@@ -224,6 +234,8 @@ function Scene({ animate }: { animate: boolean }) {
     }
   });
 
+  const look = LOOK[useResolvedTheme()];
+
   return (
     <group ref={root}>
       <ambientLight intensity={0.5} />
@@ -235,7 +247,7 @@ function Scene({ animate }: { animate: boolean }) {
         <mesh>
           <icosahedronGeometry args={[1.2, 1]} />
           <meshStandardMaterial
-            color="#0a1210"
+            color={look.body}
             metalness={0.7}
             roughness={0.28}
             flatShading
@@ -245,7 +257,7 @@ function Scene({ animate }: { animate: boolean }) {
           />
         </mesh>
         <lineSegments geometry={cageEdges}>
-          <lineBasicMaterial color={ACCENT} transparent opacity={0.6} />
+          <lineBasicMaterial color={look.cage} transparent opacity={0.6} />
         </lineSegments>
         <group ref={core}>
           <mesh>
@@ -257,7 +269,7 @@ function Scene({ animate }: { animate: boolean }) {
       </group>
 
       <lineSegments ref={shell} geometry={shellEdges}>
-        <lineBasicMaterial color="#ffffff" transparent opacity={0.1} />
+        <lineBasicMaterial color={look.shell} transparent opacity={look.shellOpacity} />
       </lineSegments>
 
       <mesh ref={pulse} rotation={[Math.PI / 2, 0, 0]}>
@@ -274,10 +286,10 @@ function Scene({ animate }: { animate: boolean }) {
 
       {/* The two orbits, and the two people on them. */}
       <lineLoop geometry={ringPoints} scale={2.75} rotation={[Math.PI / 2 - 0.5, 0, 0]}>
-        <lineBasicMaterial color={ACCENT} transparent opacity={0.14} />
+        <lineBasicMaterial color={look.accent} transparent opacity={look.orbitOpacity} />
       </lineLoop>
       <lineLoop geometry={ringPoints} scale={2.75} rotation={[Math.PI / 2 + 0.42, 0, 0]}>
-        <lineBasicMaterial color={SECONDARY} transparent opacity={0.14} />
+        <lineBasicMaterial color={look.secondary} transparent opacity={look.orbitOpacity} />
       </lineLoop>
 
       <group ref={peerA}>

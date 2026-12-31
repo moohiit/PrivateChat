@@ -380,7 +380,7 @@ function DeleteAccountDialog({ username, trigger }: { username: string; trigger:
         <button
           type="submit"
           disabled={busy || !password || !confirmed}
-          className="rounded-lg bg-danger px-4 py-2.5 text-sm font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
+          className="rounded-lg bg-danger px-4 py-2.5 text-sm font-semibold text-danger-ink transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {busy ? "Deleting…" : "Delete my account"}
         </button>

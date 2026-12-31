@@ -142,7 +142,7 @@ export default function TimerPicker({
             active ? `Custom timer: ${formatDuration(current)}. Change` : "Set a custom timer"
           }
           className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs tabular-nums transition-colors disabled:opacity-40 data-[state=open]:ring-1 data-[state=open]:ring-accent/60 ${
-            active ? "bg-accent font-semibold text-accent-ink" : "btn-ghost"
+            active ? "bg-accent-fill font-semibold text-accent-ink" : "btn-ghost"
           }`}
         >
           <Timer className="h-3 w-3 shrink-0" aria-hidden />
