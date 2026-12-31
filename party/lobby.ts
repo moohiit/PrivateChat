@@ -400,6 +400,86 @@ export class LobbyServer extends Server<Env> {
     return contacts.length;
   }
 
+  /**
+   * RPC (called from the Worker entry once the account row has the new name):
+   * the account changed its @username. Every copy of the old name this lobby
+   * keeps is rewritten (others' contacts, requests waiting for an answer,
+   * queued notices, block lists, the online list) and whoever can see the
+   * name is told.
+   */
+  async renameUser(userId: string, username: string): Promise<void> {
+    const tell = new Set<string>([userId]);
+    const swap = (u: PresenceUser): PresenceUser =>
+      u.userId === userId ? { userId, username } : u;
+
+    // Notices waiting for someone who was offline that carry the old name.
+    const fixOutbox = async (ownerId: string) => {
+      const list = await this.loadOutbox(ownerId);
+      let changed = false;
+      const next = list.map((n) => {
+        const m = n.msg;
+        if (m.type === "request:incoming" && m.from.userId === userId) {
+          changed = true;
+          return { ...n, msg: { ...m, from: swap(m.from) } };
+        }
+        if (m.type === "request:accepted" && m.with.userId === userId) {
+          changed = true;
+          return { ...n, msg: { ...m, with: swap(m.with) } };
+        }
+        return n;
+      });
+      if (changed) await this.saveList(this.outbox, "outbox", ownerId, next);
+    };
+
+    for (const c of await this.loadContacts(userId)) {
+      const peerList = await this.loadContacts(c.peerUserId);
+      let changed = false;
+      for (const x of peerList) {
+        if (x.peerUserId === userId && x.peerUsername !== username) {
+          x.peerUsername = username;
+          changed = true;
+        }
+      }
+      if (changed) await this.ctx.storage.put(`contacts:${c.peerUserId}`, peerList);
+      await fixOutbox(c.peerUserId);
+      tell.add(c.peerUserId);
+    }
+
+    for (const r of await this.loadSent(userId)) {
+      const incoming = await this.loadPending(r.to);
+      if (incoming.some((x) => x.userId === userId)) {
+        await this.saveList(
+          this.pending,
+          "pending",
+          r.to,
+          incoming.map((x) => (x.userId === userId ? { ...x, username } : x)),
+        );
+      }
+      await fixOutbox(r.to);
+      tell.add(r.to);
+    }
+
+    const blockLists = await this.ctx.storage.list<PresenceUser[]>({ prefix: "blocks:" });
+    for (const [key, list] of blockLists) {
+      if (!Array.isArray(list) || !list.some((u) => u.userId === userId)) continue;
+      const owner = key.slice("blocks:".length);
+      const next = list.map(swap);
+      this.blocks.set(owner, next);
+      await this.ctx.storage.put(key, next);
+      tell.add(owner);
+    }
+
+    const entry = this.online.get(userId);
+    if (entry) {
+      entry.username = username;
+      for (const id of entry.conns) this.getConnection(id)?.setState({ userId, username } satisfies ConnState);
+      // Shown in "Online now" to everyone while discoverable.
+      if (entry.visible) for (const [otherId] of this.online) tell.add(otherId);
+    }
+
+    for (const id of tell) this.sendToUser(id, { type: "user:renamed", user: { userId, username } });
+  }
+
   /** RPC (called when a user opens the conversation): zero their unread count. */
   async clearUnread(userId: string, conversationId: string): Promise<void> {
     const u = await this.loadUnread(userId);

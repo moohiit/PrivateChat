@@ -2,10 +2,13 @@
 
 import { useEffect, useState } from "react";
 
+import type { Gender } from "@/lib/profile-fields";
+
 /**
- * Public profile (display name + avatar) fetching/updating. Avatars are small
- * square WebP data URLs. A tiny module-level cache + subscriber set keeps every
- * Avatar/header in sync after an edit without prop-drilling.
+ * Profile fetching/updating: display name and avatar, and the date of birth
+ * and gender when the person shows them (always, for your own). Avatars are
+ * small square WebP data URLs. A tiny module-level cache + subscriber set
+ * keeps every Avatar/header in sync after an edit without prop-drilling.
  */
 
 export type Profile = {
@@ -13,6 +16,10 @@ export type Profile = {
   username: string;
   displayName: string | null;
   avatar: string | null;
+  dob?: string | null;
+  gender?: Gender | null;
+  /** Only on your own profile. */
+  showPersonal?: boolean;
 };
 
 const cache = new Map<string, Profile>();
@@ -74,30 +81,65 @@ export async function loadOwnProfile(): Promise<Profile | null> {
   }
 }
 
-/** Save the signed-in user's profile and update the local cache. */
+/** Someone's @username changed: keep the cached profile in step. */
+export function setCachedUsername(userId: string, username: string): void {
+  const p = cache.get(userId);
+  if (!p || p.username === username) return;
+  cache.set(userId, { ...p, username });
+  notify();
+}
+
+/**
+ * Save the signed-in user's profile and update the local cache. Personal
+ * details are sent only when given, so they are left as they are otherwise.
+ * Resolves to an error message, or null when saved.
+ */
 export async function saveOwnProfile(input: {
   userId: string;
   username: string;
   displayName: string | null;
   avatar: string | null;
-}): Promise<boolean> {
-  const res = await fetch("/api/users/profile", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      displayName: input.displayName,
-      avatar: input.avatar,
-    }),
-  });
-  if (!res.ok) return false;
+  dob?: string | null;
+  gender?: Gender | null;
+  showPersonal?: boolean;
+}): Promise<string | null> {
+  const personal = input.showPersonal !== undefined;
+  let res: Response;
+  try {
+    res = await fetch("/api/users/profile", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        displayName: input.displayName,
+        avatar: input.avatar,
+        ...(personal
+          ? { dob: input.dob ?? null, gender: input.gender ?? null, showPersonal: input.showPersonal }
+          : {}),
+      }),
+    });
+  } catch {
+    return "Couldn't reach the server. Check your connection.";
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    const error = (data?.error as string | undefined) ?? "";
+    if (error === "avatar too large") return "That picture is too large.";
+    if (error === "name too long") return "The name can be at most 40 characters.";
+    return error || "Couldn't save your profile.";
+  }
+  const prev = cache.get(input.userId);
   cache.set(input.userId, {
+    ...prev,
     userId: input.userId,
     username: input.username,
     displayName: input.displayName,
     avatar: input.avatar,
+    ...(personal
+      ? { dob: input.dob ?? null, gender: input.gender ?? null, showPersonal: input.showPersonal }
+      : {}),
   });
   notify();
-  return true;
+  return null;
 }
 
 /** Compress an image File into a small square WebP data URL for an avatar. */
