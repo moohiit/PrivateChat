@@ -43,8 +43,8 @@ jobs:
       - name: Typecheck (Worker)
         run: npm run party:typecheck
 
-      # Standalone checks: crypto, key backup, conversation-list preview rules.
-      # The realtime checks need a running Worker and are not part of CI yet.
+      # Standalone checks: crypto, key backup, preview and request rules,
+      # sign-in, recovery codes. The realtime and API checks run in the job below.
       - name: Checks
         run: npm test
 
@@ -56,3 +56,44 @@ jobs:
           TURSO_DATABASE_URL: "file:./ci-build.db"
           JWT_SECRET: "ci-placeholder-not-a-secret-0123456789abcdef"
           NEXT_PUBLIC_PARTYKIT_HOST: "127.0.0.1:8787"
+
+  realtime:
+    name: Realtime and API checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Dummy values only: a local database file, a local Worker (wrangler dev
+    # simulates Durable Objects and R2) and the app on this runner. Nothing
+    # connects to Cloudflare, Turso or Vercel.
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
+      JWT_SECRET: "ci-placeholder-not-a-secret-0123456789abcdef"
+      TURSO_DATABASE_URL: "file:./ci-realtime.db"
+      NEXT_PUBLIC_PARTYKIT_HOST: "127.0.0.1:8787"
+      APP_URL: "http://127.0.0.1:3000"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      # The API checks talk to the built app; the Worker's address is fixed
+      # into the build, so it is built here with the values above.
+      - name: Build
+        run: npm run build
+
+      # Creates the tables, starts the Worker and the app, waits for both,
+      # runs the checks and stops the servers (their logs are printed if a
+      # check fails).
+      - name: Realtime checks
+        run: npx tsx scripts/with-servers.ts npm run test:realtime
+        env:
+          SKIP_APP: "1"
+
+      - name: API checks
+        run: npx tsx scripts/with-servers.ts npm run test:api

@@ -1,0 +1,21 @@
+# Dependency update pull requests. Minor and patch updates come grouped in one
+# pull request per ecosystem; major updates come one by one, since they can
+# break things (Next.js, React, Wrangler).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
