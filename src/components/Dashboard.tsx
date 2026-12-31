@@ -38,8 +38,14 @@ export default function Dashboard() {
         <StatusBadge status={status} />
       </div>
 
-      <ConversationsCard onOpen={open} />
-      <OnlineCard onOpen={open} />
+      {/* Large screens: Online now beside the conversations, staying in view
+          while the list scrolls. Smaller screens: one under the other. */}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <ConversationsCard onOpen={open} />
+        <div className="lg:sticky lg:top-20">
+          <OnlineCard onOpen={open} />
+        </div>
+      </div>
     </div>
   );
 }

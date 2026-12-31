@@ -60,10 +60,13 @@ function Frame({
 }) {
   const pathname = usePathname();
   const onSettings = pathname === "/settings";
+  // The home page is wider on large screens, with Online now beside the
+  // conversations; chat and settings keep the narrower column.
+  const width = pathname === "/" ? "max-w-3xl lg:max-w-6xl" : "max-w-3xl";
   return (
     <div className="flex min-h-[100dvh] flex-col">
       <header className="sticky top-0 z-10 border-b border-border-soft bg-bg/70 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
+        <div className={`mx-auto flex w-full ${width} items-center justify-between gap-2 px-4 py-3 sm:px-6`}>
           <Link href="/" aria-label="Conversations" className="rounded-lg">
             <Brand size="sm" compact />
           </Link>
@@ -89,7 +92,7 @@ function Frame({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
+      <main className={`mx-auto w-full ${width} flex-1 px-4 py-6 sm:px-6 sm:py-10`}>
         {children}
       </main>
     </div>
