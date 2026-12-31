@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
-import { getUserById, toProfile, updateProfile } from "@/lib/users";
+import { getUserById, toProfile, updatePersonal, updateProfile } from "@/lib/users";
+import { isGender, isValidDob, type Gender } from "@/lib/profile-fields";
 
 /**
- * Public profile (display name + avatar). GET with ?userId= returns that user's
- * profile; without it returns your own. POST updates your own profile. These are
- * public identity fields (like username/public key) — never message content.
+ * Profile: display name and avatar, which everyone signed in can see, and the
+ * date of birth and gender, which others see only while the account shows
+ * them. GET with ?userId= returns that user's profile; without it returns your
+ * own. POST updates your own. Never message content.
  */
 
 const MAX_NAME = 40;
@@ -26,7 +28,7 @@ export async function GET(req: Request) {
   if (!user) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
-  return NextResponse.json({ profile: toProfile(user) });
+  return NextResponse.json({ profile: toProfile(user, user.id === session.userId) });
 }
 
 export async function POST(req: Request) {
@@ -35,7 +37,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  let body: { displayName?: unknown; avatar?: unknown };
+  let body: {
+    displayName?: unknown;
+    avatar?: unknown;
+    dob?: unknown;
+    gender?: unknown;
+    showPersonal?: unknown;
+  };
   try {
     body = await req.json();
   } catch {
@@ -64,6 +72,31 @@ export async function POST(req: Request) {
     avatar = body.avatar;
   }
 
+  // Personal details: only when this request sends them (the older profile
+  // editor sends name and avatar alone, and must not clear them).
+  const personal = "dob" in body || "gender" in body || "showPersonal" in body;
+  let dob: string | null = null;
+  let gender: Gender | null = null;
+  const showPersonal = body.showPersonal === true;
+  if (personal) {
+    if (body.dob !== null && body.dob !== undefined && body.dob !== "") {
+      if (!isValidDob(body.dob)) {
+        return NextResponse.json({ error: "Enter a real date of birth, not in the future." }, { status: 400 });
+      }
+      dob = body.dob;
+    }
+    if (body.gender !== null && body.gender !== undefined && body.gender !== "") {
+      if (!isGender(body.gender)) {
+        return NextResponse.json({ error: "invalid gender" }, { status: 400 });
+      }
+      gender = body.gender;
+    }
+  }
+
   await updateProfile(session.userId, { displayName, avatar });
-  return NextResponse.json({ ok: true, profile: { displayName, avatar } });
+  if (personal) await updatePersonal(session.userId, { dob, gender, showPersonal });
+  return NextResponse.json({
+    ok: true,
+    profile: personal ? { displayName, avatar, dob, gender, showPersonal } : { displayName, avatar },
+  });
 }

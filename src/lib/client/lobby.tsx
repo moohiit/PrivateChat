@@ -20,6 +20,7 @@ import {
 } from "@/lib/crypto/conversation";
 import { putConversationKey, getConversationKey } from "@/lib/crypto/keystore";
 import { getUnlockedKey } from "@/lib/crypto/session-key";
+import { setCachedUsername } from "@/lib/client/profile";
 import {
   loadConversations,
   saveConversation,
@@ -203,6 +204,15 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
       const added = msg.conversations
         .filter((c) => !known.has(c.conversationId))
         .map((c) => ({ conversationId: c.conversationId, peer: c.peer }));
+      // The server has the current names (someone may have changed theirs).
+      const names = new Map(msg.conversations.map((c) => [c.conversationId, c.peer.username]));
+      let renamed = false;
+      const current = state.conversations.map((c) => {
+        const name = names.get(c.conversationId);
+        if (!name || name === c.peer.username) return c;
+        renamed = true;
+        return { ...c, peer: { ...c.peer, username: name } };
+      });
       const activity = { ...state.activity };
       for (const c of msg.conversations) {
         // The snapshot is the server's full state: no preview there means
@@ -221,8 +231,8 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
       return {
         ...state,
         conversations: added.length
-          ? [...state.conversations, ...added]
-          : state.conversations,
+          ? [...current, ...added]
+          : renamed ? current : state.conversations,
         synced: true,
         activity,
         saveRequests,
@@ -296,6 +306,20 @@ function reduce(state: LobbyState, msg: LobbyServerMessage): LobbyState {
         error: gone
           ? `@${gone.peer.username} deleted their account, so your chat with them was removed.`
           : state.error,
+      };
+    }
+    case "user:renamed": {
+      const { userId, username } = msg.user;
+      const swap = (u: PresenceUser): PresenceUser =>
+        u.userId === userId ? { userId, username } : u;
+      return {
+        ...state,
+        online: state.online.map(swap),
+        incoming: state.incoming.map(swap),
+        blocked: state.blocked.map(swap),
+        conversations: state.conversations.map((c) =>
+          c.peer.userId === userId ? { ...c, peer: { userId, username } } : c,
+        ),
       };
     }
     case "error":
@@ -583,6 +607,9 @@ export function LobbyProvider({
         return;
       }
       setState((s) => reduce(s, msg));
+
+      // A changed @username: cached profiles (headers, cards) follow it.
+      if (msg.type === "user:renamed") setCachedUsername(msg.user.userId, msg.user.username);
 
       // Decrypt previews (side-effect; key may already be available).
       if (msg.type === "conversations:snapshot") {

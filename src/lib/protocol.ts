@@ -20,6 +20,9 @@ export const CONTACT_CHECK_AUDIENCE = "privatechat:contact-check";
 /** JWT audience for the server-to-server "this account was deleted" call. */
 export const DELETE_USER_AUDIENCE = "privatechat:delete-user";
 
+/** JWT audience for the server-to-server "this account changed its @username" call. */
+export const RENAME_USER_AUDIENCE = "privatechat:rename-user";
+
 /** An established conversation between the local user and a peer. */
 export type Conversation = {
   conversationId: string;
@@ -114,6 +117,8 @@ export type LobbyServerMessage =
   | { type: "blocks:snapshot"; blocked: PresenceUser[] }
   /** A conversation is gone: the other person deleted their account. */
   | { type: "conversation:removed"; conversationId: string; reason: "deleted" }
+  /** Someone (possibly me) changed their @username. */
+  | { type: "user:renamed"; user: PresenceUser }
   | { type: "error"; message: string };
 
 /* --------------------------- Conversation ------------------------------ */

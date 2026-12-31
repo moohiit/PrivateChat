@@ -1,5 +1,5 @@
 import { jwtVerify } from "jose";
-import { CONTACT_CHECK_AUDIENCE, DELETE_USER_AUDIENCE } from "../src/lib/protocol";
+import { CONTACT_CHECK_AUDIENCE, DELETE_USER_AUDIENCE, RENAME_USER_AUDIENCE } from "../src/lib/protocol";
 
 /**
  * Claims carried by the short-lived "connect token" that the Next.js (Vercel)
@@ -104,4 +104,25 @@ export async function verifyDeleteUserToken(token: string, secret: string): Prom
   });
   if (!payload.sub) throw new Error("invalid delete-user claims");
   return { userId: payload.sub };
+}
+
+const USERNAME = /^[A-Za-z0-9_]{3,20}$/;
+
+/**
+ * Server-to-server: the Next.js API changed this account's @username and asks
+ * the Worker to update the copies it keeps. Own audience, 30-second token.
+ */
+export async function verifyRenameUserToken(
+  token: string,
+  secret: string,
+): Promise<{ userId: string; username: string }> {
+  if (!token) throw new Error("missing token");
+  if (!secret) throw new Error("missing JWT secret");
+  const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
+    audience: RENAME_USER_AUDIENCE,
+  });
+  if (!payload.sub || typeof payload.username !== "string" || !USERNAME.test(payload.username)) {
+    throw new Error("invalid rename-user claims");
+  }
+  return { userId: payload.sub, username: payload.username };
 }

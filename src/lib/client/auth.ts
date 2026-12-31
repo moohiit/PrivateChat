@@ -475,6 +475,33 @@ export async function changePassphrase(
   await saveIdentity({ userId, username, publicKeyBase64: publicKey, ...wrapped });
 }
 
+/**
+ * Change the @username. The login secret is salted with the username, so the
+ * passphrase is needed to make the one for the new name; the key and its
+ * backup are not touched. The server answers with a session for the new name.
+ */
+export async function changeUsername(
+  userId: string,
+  username: string,
+  newUsername: string,
+  password: string,
+): Promise<string> {
+  const res = await postWithUpgrade(
+    "/api/users/username",
+    {
+      username: newUsername,
+      currentLoginSecret: await deriveLoginSecret(password, username),
+      loginSecret: await deriveLoginSecret(password, newUsername),
+    },
+    { currentPassword: password },
+  );
+  if (!res.ok) throw new Error(await errorMessage(res));
+  const { username: saved } = (await res.json()) as { username: string };
+  const identity = await loadIdentity(userId);
+  if (identity) await saveIdentity({ ...identity, username: saved });
+  return saved;
+}
+
 const RECOVERY_NO_MATCH = "That username and recovery code don't match.";
 
 /**
