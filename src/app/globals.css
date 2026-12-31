@@ -251,6 +251,10 @@ body {
 .field::placeholder {
   color: var(--faint);
 }
+/* A round-ended field (the username search on the home page). */
+.field-pill {
+  border-radius: 9999px;
+}
 
 /* Landing page: a soft light that follows the pointer (SpotlightCard). */
 .spotlight::before {
@@ -404,4 +408,12 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Theme switch: the new theme is revealed by a growing circle (ThemeToggle
+   animates its clip-path), so the browser's default cross-fade is turned off. */
+html.theme-switching::view-transition-old(root),
+html.theme-switching::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
