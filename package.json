@@ -20,7 +20,7 @@
     "@libsql/client": "^0.15.4",
     "@node-rs/argon2": "^2.0.2",
     "@react-three/fiber": "^9.8.2",
-    "jose": "^5.9.6",
+    "jose": "^6.3.1",
     "lucide-react": "^1.96.0",
     "motion": "^15.0.3",
     "next": "16.5.3",
