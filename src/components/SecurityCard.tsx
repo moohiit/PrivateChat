@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Dialog } from "radix-ui";
 import { KeyRound, LifeBuoy, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
@@ -15,30 +15,46 @@ import RecoveryCodeView from "@/components/RecoveryCodeView";
 
 type Status = { enabled: boolean; createdAt: number | null } | null;
 
+// One shared copy, so the settings page and the header's notifications agree
+// after a code is made. Cleared when nothing on screen uses it (signed out).
+let current: Status = null;
+let loaded = false;
+const listeners = new Set<() => void>();
+
+function refreshRecoveryStatus() {
+  recoveryStatus()
+    .then((s) => {
+      current = s;
+      listeners.forEach((l) => l());
+    })
+    .catch(() => {});
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      current = null;
+      loaded = false;
+    }
+  };
+}
+
 /** Whether the account has a recovery code; `refresh` after making one. */
 export function useRecoveryStatus() {
-  const [status, setStatus] = useState<Status>(null);
-  const refresh = useCallback(() => {
-    recoveryStatus()
-      .then(setStatus)
-      .catch(() => setStatus(null));
-  }, []);
+  const status = useSyncExternalStore(subscribe, () => current, () => null);
   useEffect(() => {
-    let alive = true;
-    recoveryStatus()
-      .then((s) => alive && setStatus(s))
-      .catch(() => alive && setStatus(null));
-    return () => {
-      alive = false;
-    };
+    if (loaded) return;
+    loaded = true;
+    refreshRecoveryStatus();
   }, []);
-  return { status, refresh };
+  return { status, refresh: refreshRecoveryStatus };
 }
 
 /**
- * The account's recovery code and passphrase. Without a code (accounts made
- * before codes existed) it is a warning at the top of the dashboard; with one
- * it is a quiet card at the bottom.
+ * The account's recovery code and passphrase, on the settings page. Without a
+ * code (accounts made before codes existed) it is shown as a warning.
  */
 export default function SecurityCard({
   userId,
@@ -103,14 +119,6 @@ export default function SecurityCard({
           trigger={
             <button className="btn-ghost rounded-lg px-3 py-2 text-xs font-semibold">
               Change passphrase
-            </button>
-          }
-        />
-        <DeleteAccountDialog
-          username={username}
-          trigger={
-            <button className="rounded-lg px-3 py-2 text-xs font-semibold text-danger hover:bg-danger/10">
-              Delete account
             </button>
           }
         />
@@ -197,8 +205,7 @@ function RecoveryDialog({
     setBusy(true);
     setError(null);
     try {
-      // The status is refreshed only once the code is confirmed as saved:
-      // refreshing moves this card, which would close the dialog showing it.
+      // The status is refreshed only once the code is confirmed as saved.
       setCode(await createRecoveryCode(userId, username, password));
       setPassword("");
     } catch (err) {
@@ -323,11 +330,11 @@ function PassphraseDialog({
   );
 }
 
-function DeleteAccountDialog({ username, trigger }: { username: string; trigger: ReactNode }) {
+/** Asks for the passphrase, then deletes the account and everything in it. */
+export function DeleteAccountDialog({ username, trigger }: { username: string; trigger: ReactNode }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
-  const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -336,7 +343,6 @@ function DeleteAccountDialog({ username, trigger }: { username: string; trigger:
     setOpen(openNow);
     if (!openNow) {
       setPassword("");
-      setTyped("");
       setError(null);
     }
   }
@@ -356,30 +362,18 @@ function DeleteAccountDialog({ username, trigger }: { username: string; trigger:
     }
   }
 
-  const confirmed = typed.trim().toLowerCase() === username.toLowerCase();
   return (
-    <Shell open={open} onOpenChange={change} trigger={trigger} title="Delete account">
+    <Shell open={open} onOpenChange={change} trigger={trigger} title="Delete account?">
       <form onSubmit={submit} className="flex flex-col gap-4">
         <p className="text-sm leading-relaxed text-muted">
-          This deletes your account, your key backup and recovery copy, and every chat you are in, with
-          the messages, photos, voice notes and files saved for them. The people you talk to lose those
-          chats too. It cannot be undone.
+          Are you sure you want to delete this account? Your chats are removed for everyone, and this
+          can&apos;t be undone.
         </p>
-        <label className="flex flex-col gap-1.5 text-sm text-muted">
-          Type your username, <span className="identifier text-foreground">{username}</span>, to confirm
-          <input
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            autoComplete="off"
-            className="field px-3 py-2.5 text-base text-foreground sm:text-sm"
-            required
-          />
-        </label>
         <PasswordField label="Passphrase" value={password} onChange={setPassword} autoComplete="current-password" />
         {error && <ErrorLine text={error} />}
         <button
           type="submit"
-          disabled={busy || !password || !confirmed}
+          disabled={busy || !password}
           className="rounded-lg bg-danger px-4 py-2.5 text-sm font-semibold text-danger-ink transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {busy ? "Deleting…" : "Delete my account"}

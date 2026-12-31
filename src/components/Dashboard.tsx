@@ -1,44 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import {
   useLobby,
   type ConnStatus,
   type ConvActivity,
 } from "@/lib/client/lobby";
+import { previewLine } from "@/lib/client/preview-line";
 import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
-import SecurityCard, { useRecoveryStatus } from "@/components/SecurityCard";
 import { useProfile } from "@/lib/client/profile";
 import { openChat } from "@/lib/client/chat-route";
-import type { Conversation, PreviewKind, SaveRequestState } from "@/lib/protocol";
+import type { Conversation, SaveRequestState } from "@/lib/protocol";
 
-/** The home page for a signed-in user. Needs the LobbyProvider above it. */
-export default function Dashboard({ selfUsername }: { selfUsername: string }) {
-  const { status, error, clearError, selfUserId } = useLobby();
+/**
+ * The home page for a signed-in user: conversations, who is online, and a new
+ * chat by username. Requests and new messages are in the header's bell;
+ * account settings are on /settings. Needs the LobbyProvider above it.
+ */
+export default function Dashboard() {
+  const { status } = useLobby();
   const router = useRouter();
   // Each conversation opens on its own page.
   const open = (c: Conversation) => openChat(router, c.conversationId);
-  const recovery = useRecoveryStatus();
-  const security = (
-    <SecurityCard
-      userId={selfUserId}
-      username={selfUsername}
-      status={recovery.status}
-      onChanged={recovery.refresh}
-    />
-  );
-  const missingRecovery = recovery.status?.enabled === false;
-
-  // Errors from the lobby (a refused request, a declined one) show as a
-  // notice at the top of the screen, then are cleared.
-  useEffect(() => {
-    if (!error) return;
-    toast.error(error);
-    clearError();
-  }, [error, clearError]);
 
   return (
     <div className="flex w-full flex-col gap-4">
@@ -49,16 +34,9 @@ export default function Dashboard({ selfUsername }: { selfUsername: string }) {
         <StatusBadge status={status} />
       </div>
 
-      {missingRecovery && security}
-      <VisibilityCard />
-      <NewChatCard />
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <RequestsCard />
-        <OnlineCard onOpen={open} />
-      </div>
       <ConversationsCard onOpen={open} />
-      <BlockedCard />
-      {!missingRecovery && security}
+      <OnlineCard onOpen={open} />
+      <NewChatCard />
     </div>
   );
 }
@@ -121,39 +99,6 @@ function Card({
   );
 }
 
-function VisibilityCard() {
-  const { visible, setVisibility } = useLobby();
-  return (
-    <section className="surface flex items-center justify-between gap-4 p-4 sm:p-5">
-      <div className="min-w-0">
-        <h2 className="text-sm font-medium tracking-tight">
-          Discoverable in “Online now”
-        </h2>
-        <p className="mt-0.5 text-xs text-faint">
-          {visible
-            ? "You appear in others' online list — anyone can send you a request."
-            : "You're hidden. Only people who know your exact username can reach you."}
-        </p>
-      </div>
-      <button
-        role="switch"
-        aria-checked={visible}
-        aria-label="Toggle public discoverability"
-        onClick={() => setVisibility(!visible)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-          visible ? "bg-accent-fill" : "bg-surface-strong"
-        }`}
-      >
-        <span
-          className={`inline-block h-5 w-5 transform rounded-full bg-bg transition-transform ${
-            visible ? "translate-x-5" : "translate-x-0.5"
-          }`}
-        />
-      </button>
-    </section>
-  );
-}
-
 function NewChatCard() {
   const { requestByUsername } = useLobby();
   const [value, setValue] = useState("");
@@ -212,75 +157,6 @@ function NewChatCard() {
   );
 }
 
-function RequestsCard() {
-  const { incoming, accept, reject, setBlocked } = useLobby();
-  return (
-    <Card title="Incoming requests" count={incoming.length}>
-      {incoming.length === 0 ? (
-        <Empty>No pending requests.</Empty>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {incoming.map((u) => (
-            <li
-              key={u.userId}
-              className="flex items-center justify-between gap-2 rounded-lg bg-surface-strong px-3 py-2.5"
-            >
-              <span className="identifier truncate text-sm">@{u.username}</span>
-              <span className="flex shrink-0 gap-2">
-                <button
-                  onClick={() => accept(u.userId)}
-                  className="btn-accent rounded-md px-3 py-1.5 text-xs font-semibold"
-                >
-                  Accept
-                </button>
-                <button
-                  onClick={() => reject(u.userId)}
-                  className="btn-ghost rounded-md px-3 py-1.5 text-xs"
-                >
-                  Decline
-                </button>
-                <button
-                  onClick={() => setBlocked(u.userId, true)}
-                  title="Decline and stop this person from sending requests"
-                  className="rounded-md px-2 py-1.5 text-xs text-faint hover:bg-danger/10 hover:text-danger"
-                >
-                  Block
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
-/** People I blocked, with Unblock. Hidden while the list is empty. */
-function BlockedCard() {
-  const { blocked, setBlocked } = useLobby();
-  if (blocked.length === 0) return null;
-  return (
-    <Card title="Blocked" count={blocked.length}>
-      <ul className="flex flex-col gap-2">
-        {blocked.map((u) => (
-          <li
-            key={u.userId}
-            className="flex items-center justify-between gap-2 rounded-lg bg-surface-strong px-3 py-2.5"
-          >
-            <span className="identifier truncate text-sm">{u.username ? `@${u.username}` : "Someone"}</span>
-            <button
-              onClick={() => setBlocked(u.userId, false)}
-              className="btn-ghost rounded-md px-3 py-1.5 text-xs"
-            >
-              Unblock
-            </button>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  );
-}
-
 function OnlinePeer({
   userId,
   username,
@@ -320,7 +196,7 @@ function OnlineCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
       {others.length === 0 ? (
         <Empty>
           No discoverable users online. Only people who turned on visibility
-          appear here — or start a chat by username above.
+          appear here — or start a chat by username below.
         </Empty>
       ) : (
         <ul className="flex flex-col gap-2">
@@ -426,34 +302,6 @@ const CRYPTO_LABEL: Record<string, { text: string; color: string }> = {
   error: { text: "key error", color: "var(--danger)" },
   "key-changed": { text: "key changed — review", color: "var(--danger)" },
 };
-
-/** Neutral labels for a last message whose content the list does not have. */
-const MEDIA_LABEL: Record<Exclude<PreviewKind, "text">, string> = {
-  image: "📷 Photo",
-  audio: "🎤 Voice message",
-  file: "📎 File",
-  media: "📎 Attachment",
-};
-
-/**
- * The line under a contact's name. The server holds the last message's
- * ciphertext only for conversations that save history; for those the decrypted
- * text is shown. Otherwise the list knows just the kind and the sender.
- */
-function previewLine(
-  preview: NonNullable<ConvActivity["preview"]>,
-  selfUserId: string,
-): string {
-  const mine = preview.from !== "" && preview.from === selfUserId;
-  if (preview.kind === "text") {
-    if (preview.text) return mine ? `You: ${preview.text}` : preview.text;
-    return mine ? "You sent a message" : "New message";
-  }
-  const label = preview.text
-    ? `${MEDIA_LABEL[preview.kind]} · ${preview.text}`
-    : MEDIA_LABEL[preview.kind];
-  return mine ? `You: ${label}` : label;
-}
 
 function ConversationRow({
   userId,

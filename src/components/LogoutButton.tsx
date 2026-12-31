@@ -19,7 +19,7 @@ export default function LogoutButton() {
     <button
       onClick={onClick}
       disabled={busy}
-      className="btn-ghost rounded-[0.625rem] px-3 py-2 text-sm disabled:opacity-50"
+      className="btn-ghost whitespace-nowrap rounded-[0.625rem] px-2.5 py-2 text-sm disabled:opacity-50 sm:px-3"
     >
       {busy ? "Signing out…" : "Sign out"}
     </button>
