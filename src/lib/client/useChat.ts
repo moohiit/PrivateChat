@@ -5,7 +5,12 @@ import { createConversationSocket } from "./party";
 import { closeWhenIdle } from "./idle-close";
 import { uploadImage, uploadAudio, uploadFile, downloadMedia } from "./media";
 import { getConversationKey } from "@/lib/crypto/keystore";
-import { encryptMessage, decryptMessage } from "@/lib/crypto/conversation";
+import {
+  encryptMessage,
+  decryptMessage,
+  openMediaDetails,
+  type MessageContext,
+} from "@/lib/crypto/conversation";
 import type {
   ChatServerMessage,
   DeleteItem,
@@ -20,6 +25,8 @@ export type ChatImage = {
   media?: MediaRef;
   url: string | null; // object URL once decrypted (or local preview)
   status: "loading" | "ready" | "error";
+  /** The details came sealed in the message, and the bytes are bound to it. */
+  sealed?: boolean;
 };
 
 export type ChatMessage = {
@@ -63,6 +70,61 @@ const RANK: Record<ReceiptState, number> = { delivered: 1, read: 2 };
 
 function randomId(): string {
   return crypto.randomUUID();
+}
+
+const UNREADABLE = "⚠️ could not decrypt message";
+
+/** The parts of a relayed or saved message that are decrypted. */
+type Incoming = {
+  id: string;
+  from: string;
+  ciphertext?: string;
+  iv?: string;
+  media?: MediaRef;
+};
+
+/**
+ * Decrypt what a message carries. Text is checked against the message's id
+ * and sender. A media message from a current client carries its details
+ * sealed in the ciphertext; they complete its media reference. Older media
+ * messages have no ciphertext and their details in the clear.
+ */
+async function openIncoming(
+  key: CryptoKey | null,
+  conversationId: string,
+  m: Incoming,
+): Promise<{ text: string; image?: ChatImage }> {
+  const ctx: MessageContext = { conversationId, messageId: m.id, senderId: m.from };
+  const payload =
+    m.ciphertext && m.iv ? { ciphertext: m.ciphertext, iv: m.iv } : null;
+  if (m.media) {
+    if (!payload) {
+      return { text: "", image: { media: m.media, url: null, status: "loading" } };
+    }
+    if (key) {
+      try {
+        const details = await openMediaDetails(key, payload, ctx);
+        return {
+          text: "",
+          image: {
+            media: { ...m.media, ...details },
+            url: null,
+            status: "loading",
+            sealed: true,
+          },
+        };
+      } catch {
+        /* shown as unreadable below */
+      }
+    }
+    return { text: UNREADABLE, image: { media: m.media, url: null, status: "error" } };
+  }
+  if (!key || !payload) return { text: "" };
+  try {
+    return { text: await decryptMessage(key, payload, ctx) };
+  } catch {
+    return { text: UNREADABLE };
+  }
 }
 
 function mergeById(existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -168,10 +230,14 @@ export function useChat(
 
   // Download + decrypt an image and attach its object URL to the message.
   const hydrateImage = useCallback(
-    async (messageId: string, media: MediaRef) => {
+    async (messageId: string, senderId: string, image: ChatImage) => {
+      if (image.status !== "loading" || !image.media) return;
+      const ctx: MessageContext | undefined = image.sealed
+        ? { conversationId, messageId, senderId }
+        : undefined;
       try {
         const url = trackUrl(
-          await downloadMedia(conversationId, peerUserId, media),
+          await downloadMedia(conversationId, peerUserId, image.media, ctx),
         );
         setState((s) => ({
           ...s,
@@ -235,17 +301,7 @@ export function useChat(
 
       switch (msg.type) {
         case "message:relay": {
-          let text = "";
-          if (aesKey && msg.ciphertext && msg.iv) {
-            try {
-              text = await decryptMessage(aesKey, {
-                ciphertext: msg.ciphertext,
-                iv: msg.iv,
-              });
-            } catch {
-              text = "⚠️ could not decrypt message";
-            }
-          }
+          const { text, image } = await openIncoming(aesKey, conversationId, msg);
           // My own message, sent from another tab or device of mine.
           const mine = msg.from === selfUserId;
           setState((s) => {
@@ -261,9 +317,7 @@ export function useChat(
               expiresAt: msg.expiresAt,
               replyTo: msg.replyTo,
               reactions: {},
-              image: msg.media
-                ? { media: msg.media, url: null, status: "loading" }
-                : undefined,
+              image,
             };
             return {
               ...s,
@@ -272,7 +326,7 @@ export function useChat(
               ),
             };
           });
-          if (msg.media) void hydrateImage(msg.id, msg.media);
+          if (image) void hydrateImage(msg.id, msg.from, image);
           scheduleLocalExpiry(msg.id, msg.expiresAt);
           if (!mine) {
             send({ type: "receipt", id: msg.id, state: "delivered" });
@@ -340,15 +394,17 @@ export function useChat(
           }));
           return;
         case "message:edited": {
+          // An edit is bound to the same message id and sender as the original.
           let text = "";
           if (aesKey) {
             try {
-              text = await decryptMessage(aesKey, {
-                ciphertext: msg.ciphertext,
-                iv: msg.iv,
-              });
+              text = await decryptMessage(
+                aesKey,
+                { ciphertext: msg.ciphertext, iv: msg.iv },
+                { conversationId, messageId: msg.id, senderId: msg.from },
+              );
             } catch {
-              text = "⚠️ could not decrypt message";
+              text = UNREADABLE;
             }
           }
           setState((s) => ({
@@ -368,17 +424,7 @@ export function useChat(
         case "history": {
           const decrypted: ChatMessage[] = [];
           for (const m of msg.messages) {
-            let text = "";
-            if (aesKey && m.ciphertext && m.iv) {
-              try {
-                text = await decryptMessage(aesKey, {
-                  ciphertext: m.ciphertext,
-                  iv: m.iv,
-                });
-              } catch {
-                text = "⚠️ could not decrypt message";
-              }
-            }
+            const { text, image } = await openIncoming(aesKey, conversationId, m);
             const mine = m.from === selfUserId;
             decrypted.push({
               id: m.id,
@@ -393,14 +439,14 @@ export function useChat(
               replyTo: m.replyTo,
               reactions: m.reactions ?? {},
               editedAt: m.editedAt,
-              image: m.media
-                ? { media: m.media, url: null, status: "loading" }
-                : undefined,
+              image,
             });
           }
           setState((s) => ({ ...s, messages: mergeById(s.messages, decrypted) }));
+          for (const m of decrypted) {
+            if (m.image) void hydrateImage(m.id, m.from, m.image);
+          }
           for (const m of msg.messages) {
-            if (m.media) void hydrateImage(m.id, m.media);
             scheduleLocalExpiry(m.id, m.expiresAt);
             if (m.from === selfUserId) continue;
             // Messages from the peer that this person has not confirmed yet,
@@ -482,7 +528,11 @@ export function useChat(
 
       try {
         if (!key) throw new Error("no key");
-        const { ciphertext, iv } = await encryptMessage(key, trimmed);
+        const { ciphertext, iv } = await encryptMessage(key, trimmed, {
+          conversationId,
+          messageId: id,
+          senderId: selfUserId,
+        });
         const socket = socketRef.current;
         socket?.send(
           JSON.stringify({
@@ -503,7 +553,7 @@ export function useChat(
         }
       }
     },
-    [key],
+    [key, conversationId, selfUserId],
   );
 
   const sendImage = useCallback(
@@ -528,14 +578,16 @@ export function useChat(
       setState((s) => ({ ...s, messages: [...s.messages, optimistic] }));
 
       try {
-        const media = await uploadImage(
-          conversationId,
+        const sealed = await uploadImage(
+          { conversationId, messageId: id, senderId: selfUserId },
           peerUserId,
           file,
           persistRef.current,
         );
+        // The Worker gets the sealed details and a bare media reference;
+        // this device keeps the full one.
         socketRef.current?.send(
-          JSON.stringify({ type: "message:send", id, media, sentAt, replyTo }),
+          JSON.stringify({ type: "message:send", id, ...sealed.wire, sentAt, replyTo }),
         );
         setState((s) => ({
           ...s,
@@ -544,7 +596,9 @@ export function useChat(
               ? {
                   ...m,
                   status: "sent",
-                  image: m.image ? { ...m.image, media } : m.image,
+                  image: m.image
+                    ? { ...m.image, media: sealed.local, sealed: true }
+                    : m.image,
                 }
               : m,
           ),
@@ -556,7 +610,7 @@ export function useChat(
         }
       }
     },
-    [conversationId, peerUserId, trackUrl],
+    [conversationId, peerUserId, selfUserId, trackUrl],
   );
 
   const sendAudio = useCallback(
@@ -586,16 +640,18 @@ export function useChat(
       setState((s) => ({ ...s, messages: [...s.messages, optimistic] }));
 
       try {
-        const media = await uploadAudio(
-          conversationId,
+        const sealed = await uploadAudio(
+          { conversationId, messageId: id, senderId: selfUserId },
           peerUserId,
           blob,
           mime,
           duration,
           persistRef.current,
         );
+        // The Worker gets the sealed details and a bare media reference;
+        // this device keeps the full one.
         socketRef.current?.send(
-          JSON.stringify({ type: "message:send", id, media, sentAt, replyTo }),
+          JSON.stringify({ type: "message:send", id, ...sealed.wire, sentAt, replyTo }),
         );
         setState((s) => ({
           ...s,
@@ -604,7 +660,9 @@ export function useChat(
               ? {
                   ...m,
                   status: "sent",
-                  image: m.image ? { ...m.image, media } : m.image,
+                  image: m.image
+                    ? { ...m.image, media: sealed.local, sealed: true }
+                    : m.image,
                 }
               : m,
           ),
@@ -616,7 +674,7 @@ export function useChat(
         }
       }
     },
-    [conversationId, peerUserId, trackUrl],
+    [conversationId, peerUserId, selfUserId, trackUrl],
   );
 
   const sendFile = useCallback(
@@ -652,14 +710,16 @@ export function useChat(
       setState((s) => ({ ...s, messages: [...s.messages, optimistic] }));
 
       try {
-        const media = await uploadFile(
-          conversationId,
+        const sealed = await uploadFile(
+          { conversationId, messageId: id, senderId: selfUserId },
           peerUserId,
           file,
           persistRef.current,
         );
+        // The Worker gets the sealed details and a bare media reference;
+        // this device keeps the full one.
         socketRef.current?.send(
-          JSON.stringify({ type: "message:send", id, media, sentAt, replyTo }),
+          JSON.stringify({ type: "message:send", id, ...sealed.wire, sentAt, replyTo }),
         );
         setState((s) => ({
           ...s,
@@ -668,7 +728,9 @@ export function useChat(
               ? {
                   ...m,
                   status: "sent",
-                  image: m.image ? { ...m.image, media } : m.image,
+                  image: m.image
+                    ? { ...m.image, media: sealed.local, sealed: true }
+                    : m.image,
                 }
               : m,
           ),
@@ -680,7 +742,7 @@ export function useChat(
         }
       }
     },
-    [conversationId, peerUserId, trackUrl],
+    [conversationId, peerUserId, selfUserId, trackUrl],
   );
 
   const deleteMessages = useCallback(
@@ -773,7 +835,11 @@ export function useChat(
       if (!target || !target.mine || target.image) return;
       if (trimmed === target.text) return;
       const editedAt = Date.now();
-      const { ciphertext, iv } = await encryptMessage(key, trimmed);
+      const { ciphertext, iv } = await encryptMessage(key, trimmed, {
+        conversationId,
+        messageId,
+        senderId: selfUserId,
+      });
       socketRef.current?.send(
         JSON.stringify({ type: "message:edit", id: messageId, ciphertext, iv }),
       );
@@ -784,7 +850,7 @@ export function useChat(
         ),
       }));
     },
-    [key],
+    [key, conversationId, selfUserId],
   );
 
   return {

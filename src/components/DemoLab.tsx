@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Brand from "@/components/Brand";
+import ThemeToggle from "@/components/ThemeToggle";
 import {
   generateIdentityKeyPair,
   exportPublicKeyBase64,
@@ -109,11 +110,14 @@ async function send(world: World, from: Who, text: string): Promise<World> {
   if (device.offered) return world; // blocked until the key change is settled
   const to = OTHER[from];
 
-  const payload = await encryptMessage(device.conversationKey, text);
+  // As in the app, the ciphertext is bound to the message id and sender.
+  const id = nextId();
+  const ctx = { conversationId: world.conversationId, messageId: id, senderId: from };
+  const payload = await encryptMessage(device.conversationKey, text, ctx);
 
   let received: string | null = null;
   try {
-    received = await decryptMessage(world.devices[to].conversationKey, payload);
+    received = await decryptMessage(world.devices[to].conversationKey, payload, ctx);
   } catch {
     /* the recipient does not share this key */
   }
@@ -121,13 +125,12 @@ async function send(world: World, from: Who, text: string): Promise<World> {
   let readByServer: string | null = null;
   if (world.intruderKey) {
     try {
-      readByServer = await decryptMessage(world.intruderKey, payload);
+      readByServer = await decryptMessage(world.intruderKey, payload, ctx);
     } catch {
       /* not encrypted to the swapped key */
     }
   }
 
-  const id = nextId();
   return {
     ...world,
     screens: {
@@ -451,6 +454,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           >
             Sign in
           </Link>
+          <ThemeToggle className="h-8 w-8" />
         </nav>
       </header>
 
@@ -476,7 +480,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 function Step({ n, children }: { n: number; children: React.ReactNode }) {
   return (
     <li className="flex gap-2.5 rounded-lg border border-border-soft bg-surface px-3 py-2.5">
-      <span className="identifier grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent text-[0.65rem] font-semibold text-accent-ink">
+      <span className="identifier grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-fill text-[0.65rem] font-semibold text-accent-ink">
         {n}
       </span>
       <span>{children}</span>
@@ -494,7 +498,7 @@ function SafetyNumber({
   ok: boolean;
 }) {
   return (
-    <div className="min-w-0 rounded-lg border border-border-soft bg-black/30 p-3">
+    <div className="min-w-0 rounded-lg border border-border-soft bg-inset p-3">
       <p className="text-xs text-faint">{label}</p>
       <p
         className={`identifier mt-1 break-words text-xs leading-relaxed tracking-wide sm:text-sm ${
@@ -608,7 +612,7 @@ function ChatPane({
                   b.text === null
                     ? "border border-danger/40 bg-danger/10 text-danger"
                     : mine
-                      ? "rounded-br-sm bg-accent text-accent-ink"
+                      ? "rounded-br-sm bg-accent-fill text-accent-ink"
                       : "rounded-bl-sm bg-surface-strong"
                 }`}
               >
@@ -697,7 +701,7 @@ function ServerPane({ world }: { world: World }) {
           ) : (
             <div
               key={e.id}
-              className="identifier rounded-lg border border-border-soft bg-black/30 px-3 py-2 text-[0.7rem] leading-relaxed"
+              className="identifier rounded-lg border border-border-soft bg-inset px-3 py-2 text-[0.7rem] leading-relaxed"
             >
               <p className="text-muted">
                 {e.from} → {OTHER[e.from]} · {clock(e.at)} ·{" "}

@@ -4,7 +4,10 @@
  *  - the safety number,
  *  - the check that a public key belongs to a private key (used when an
  *    identity is restored from the server's key backup),
- *  - the trust-on-first-use decision for a contact's public key.
+ *  - the trust-on-first-use decision for a contact's public key,
+ *  - ciphertexts bound to their message id and sender (AES-GCM additional
+ *    data), with messages from before the binding still readable,
+ *  - media details sealed inside the message, and media bytes bound to it.
  * Runs the actual browser crypto modules under Node's Web Crypto.
  * Run: npx tsx scripts/crypto-check.ts
  */
@@ -27,6 +30,11 @@ import {
   computeSafetyNumber,
   encryptMessage,
   decryptMessage,
+  encryptBytes,
+  decryptBytes,
+  sealMediaDetails,
+  openMediaDetails,
+  type MessageContext,
 } from "../src/lib/crypto/conversation";
 import { conversationId as nodeConversationId } from "../src/lib/conversation-id";
 
@@ -227,6 +235,89 @@ async function main() {
   const snAliceSwapped = await computeSafetyNumber(alicePubB64, malloryPubB64);
   const snBobHonest = await computeSafetyNumber(bobPubB64, alicePubB64);
   check("swapped key -> safety numbers differ", snAliceSwapped !== snBobHonest);
+
+  // 10) ciphertexts bound to their conversation, message id and sender.
+  const fails = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const ctx: MessageContext = { conversationId: convId, messageId: "m-1", senderId: "u-alice" };
+  const bound = await encryptMessage(aliceKey, secret, ctx);
+  check("bound message round-trips", (await decryptMessage(bobKey, bound, ctx)) === secret);
+  check(
+    "bound message moved to another id does not decrypt",
+    await fails(() => decryptMessage(bobKey, bound, { ...ctx, messageId: "m-2" })),
+  );
+  check(
+    "bound message claimed by the other sender does not decrypt",
+    await fails(() => decryptMessage(bobKey, bound, { ...ctx, senderId: "u-bob" })),
+  );
+  check(
+    "bound message under another conversation id does not decrypt",
+    await fails(() => decryptMessage(bobKey, bound, { ...ctx, conversationId: "conv-other" })),
+  );
+  check(
+    "bound message does not decrypt without its context",
+    await fails(() => decryptMessage(bobKey, bound)),
+  );
+  // A message saved before the binding (no additional data) still reads.
+  check(
+    "message from before the binding still decrypts with a context",
+    (await decryptMessage(bobKey, payload, ctx)) === secret &&
+      (await decryptMessage(bobKey, payload, { ...ctx, messageId: "m-9" })) === secret,
+  );
+  // Ids are kept apart, so "a" + "b|c" is not the same context as "a|b" + "c".
+  const tricky = await encryptMessage(aliceKey, secret, { ...ctx, messageId: "a", senderId: "b|c" });
+  check(
+    "context fields cannot be shifted between id and sender",
+    await fails(() => decryptMessage(bobKey, tricky, { ...ctx, messageId: "a|b", senderId: "c" })),
+  );
+
+  // 11) media details sealed in the message; bytes bound to the message.
+  const details = { mime: "application/pdf", size: 1234, name: "plan.pdf" };
+  const sealed = await sealMediaDetails(aliceKey, details, ctx);
+  check(
+    "sealed details hide the name and type",
+    !sealed.ciphertext.includes("plan") && !sealed.ciphertext.includes("pdf"),
+  );
+  const opened = await openMediaDetails(bobKey, sealed, ctx);
+  check(
+    "sealed details open for the right message",
+    opened.mime === details.mime && opened.size === details.size && opened.name === details.name,
+  );
+  check(
+    "sealed details moved to another message do not open",
+    await fails(() => openMediaDetails(bobKey, sealed, { ...ctx, messageId: "m-2" })),
+  );
+  check(
+    "plain message text is not accepted as media details",
+    await fails(() => openMediaDetails(bobKey, bound, ctx)),
+  );
+  check(
+    "sealed details are not accepted as message text",
+    await fails(() => decryptMessage(bobKey, sealed, ctx)),
+  );
+  const bytes = new Uint8Array([1, 2, 3, 4, 5, 250]);
+  const enc = await encryptBytes(aliceKey, bytes, ctx);
+  const dec = await decryptBytes(bobKey, enc.ciphertext, enc.iv, ctx);
+  check("bound media bytes round-trip", dec.length === bytes.length && dec.every((b, i) => b === bytes[i]));
+  check(
+    "bound media bytes under another message do not decrypt",
+    await fails(() => decryptBytes(bobKey, enc.ciphertext, enc.iv, { ...ctx, messageId: "m-2" })),
+  );
+  check(
+    "bound media bytes do not decrypt without the context",
+    await fails(() => decryptBytes(bobKey, enc.ciphertext, enc.iv)),
+  );
+  const oldEnc = await encryptBytes(aliceKey, bytes);
+  check(
+    "media bytes from before the binding still decrypt",
+    (await decryptBytes(bobKey, oldEnc.ciphertext, oldEnc.iv)).length === bytes.length,
+  );
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail === 0 ? 0 : 1);

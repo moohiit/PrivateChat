@@ -1,5 +1,7 @@
 /**
- * Phase 9 verification: encrypted image upload/download + delete-for-everyone.
+ * Phase 9 verification: encrypted image upload/download + delete-for-everyone,
+ * in the old format (details in the clear) and in format 2 (details sealed in
+ * the message, bytes bound to it).
  * Requires `wrangler dev` (simulates R2 locally). Run: npx tsx scripts/media-check.ts
  */
 import "dotenv/config";
@@ -14,7 +16,10 @@ import {
   deriveConversationKey,
   encryptBytes,
   decryptBytes,
+  sealMediaDetails,
+  openMediaDetails,
 } from "../src/lib/crypto/conversation";
+import { SEALED_MEDIA_MIME } from "../src/lib/protocol";
 
 const HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:8787";
 const SECRET = process.env.JWT_SECRET;
@@ -150,6 +155,63 @@ async function main() {
     `${http}/media/${cid}/${id}?token=${encodeURIComponent(bTok)}`,
   );
   check("media blob deleted from storage (404)", after.status === 404);
+
+  // 6) Format 2: the details travel sealed in the message and the bytes are
+  // bound to the message id and sender. The Worker sees id, IV and kind only.
+  const ctx = { conversationId: cid, messageId: "file2", senderId: A };
+  const bound = await encryptBytes(aKey, original, ctx);
+  const up2 = await fetch(`${http}/media?token=${encodeURIComponent(aTok)}`, {
+    method: "POST",
+    body: new Uint8Array(bound.ciphertext),
+  });
+  const { id: id2 } = (await up2.json()) as { id: string };
+  const sealed = await sealMediaDetails(
+    aKey,
+    { mime: "application/pdf", size: original.length, name: "secret-plan.pdf" },
+    ctx,
+  );
+  aws.send(
+    JSON.stringify({
+      type: "message:send",
+      id: "file2",
+      ...sealed,
+      media: { id: id2, iv: bound.iv, kind: "file", mime: SEALED_MEDIA_MIME, size: 0 },
+      sentAt: 2,
+    }),
+  );
+  await wait(400);
+  const relay2 = bMsgs.find((m) => m.type === "message:relay" && m.id === "file2");
+  check("format 2: bob receives the media message", !!relay2);
+  const wire = JSON.stringify(relay2 ?? {});
+  check(
+    "format 2: nothing of the name or type reaches the Worker",
+    !wire.includes("secret-plan") && !wire.includes("application/pdf") && !wire.includes('"name"'),
+  );
+  let opened = false;
+  try {
+    const d = await openMediaDetails(
+      bKey,
+      { ciphertext: String(relay2?.ciphertext), iv: String(relay2?.iv) },
+      { conversationId: cid, messageId: String(relay2?.id), senderId: String(relay2?.from) },
+    );
+    opened = d.name === "secret-plan.pdf" && d.mime === "application/pdf";
+  } catch {
+    /* stays false */
+  }
+  check("format 2: bob opens the sealed details", opened);
+  const dl2 = await fetch(`${http}/media/${cid}/${id2}?token=${encodeURIComponent(bTok)}`);
+  const ct2 = new Uint8Array(await dl2.arrayBuffer());
+  const dec2 = await decryptBytes(bKey, ct2, bound.iv, {
+    conversationId: cid,
+    messageId: String(relay2?.id),
+    senderId: String(relay2?.from),
+  });
+  check(
+    "format 2: bob decrypts the bound bytes",
+    dec2.length === original.length && dec2.every((b, i) => b === original[i]),
+  );
+  aws.send(JSON.stringify({ type: "message:delete", items: [{ id: "file2", mediaId: id2 }] }));
+  await wait(400);
 
   aws.close();
   bws.close();

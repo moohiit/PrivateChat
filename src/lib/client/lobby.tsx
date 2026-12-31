@@ -15,6 +15,8 @@ import {
   deriveConversationKey,
   computeSafetyNumber,
   decryptMessage,
+  openMediaDetails,
+  type MessageContext,
 } from "@/lib/crypto/conversation";
 import { putConversationKey, getConversationKey } from "@/lib/crypto/keystore";
 import { getUnlockedKey } from "@/lib/crypto/session-key";
@@ -69,7 +71,10 @@ export type ConversationCrypto = {
 export type ConvPreview = {
   kind: PreviewKind;
   from: string; // sender user id ("" when unknown)
-  text: string | null; // decrypted text, when the server holds ciphertext
+  /** Message id the ciphertext is bound to (absent from older Workers). */
+  id?: string;
+  /** Decrypted text (a file's name for a file), when the server holds ciphertext. */
+  text: string | null;
   cipher?: { ciphertext: string; iv: string };
 };
 
@@ -165,6 +170,7 @@ function previewToActivity(
     preview: {
       kind: preview.kind,
       from: preview.from,
+      id: preview.id,
       cipher,
       text: sameCipher ? (prev?.preview?.text ?? null) : null,
     },
@@ -330,15 +336,38 @@ export function LobbyProvider({
   );
 
   // Decrypt a conversation's last-message preview (once its key is available).
-  // Only conversations that save history have ciphertext to decrypt.
+  // Only conversations that save history have ciphertext to decrypt. The
+  // ciphertext is bound to the message id and sender, which come with it.
   const decryptPreview = useCallback(
-    async (cid: string, cipher?: { ciphertext: string; iv: string }) => {
-      const c = cipher ?? activityRef.current[cid]?.preview?.cipher;
-      if (!c) return;
+    async (cid: string, given?: ConversationPreview) => {
+      const p = given
+        ? {
+            kind: given.kind,
+            from: given.from,
+            id: given.id,
+            cipher:
+              given.ciphertext && given.iv
+                ? { ciphertext: given.ciphertext, iv: given.iv }
+                : undefined,
+          }
+        : activityRef.current[cid]?.preview;
+      const c = p?.cipher;
+      if (!p || !c) return;
       const key = getConversationKey(cid);
       if (!key) return; // retried after the key derives
+      const ctx: MessageContext | undefined =
+        p.id && p.from ? { conversationId: cid, messageId: p.id, senderId: p.from } : undefined;
       try {
-        const text = await decryptMessage(key, c);
+        let text: string | null;
+        if (p.kind === "text") {
+          // Without an id (an older Worker) only a message from before
+          // binding can be read; a newer one stays a neutral line.
+          text = await decryptMessage(key, c, ctx);
+        } else {
+          // A media message's sealed details: the list shows a file's name.
+          if (!ctx) return;
+          text = (await openMediaDetails(key, c, ctx)).name ?? null;
+        }
         setState((s) => {
           const a = s.activity[cid];
           // The preview may have changed while decrypting; only fill in the
@@ -559,10 +588,7 @@ export function LobbyProvider({
       if (msg.type === "conversations:snapshot") {
         for (const c of msg.conversations) {
           if (c.preview?.ciphertext && c.preview?.iv) {
-            void decryptPreview(c.conversationId, {
-              ciphertext: c.preview.ciphertext,
-              iv: c.preview.iv,
-            });
+            void decryptPreview(c.conversationId, c.preview);
           }
         }
       } else if (
@@ -570,10 +596,7 @@ export function LobbyProvider({
         msg.preview?.ciphertext &&
         msg.preview?.iv
       ) {
-        void decryptPreview(msg.conversationId, {
-          ciphertext: msg.preview.ciphertext,
-          iv: msg.preview.iv,
-        });
+        void decryptPreview(msg.conversationId, msg.preview);
       }
     };
 
