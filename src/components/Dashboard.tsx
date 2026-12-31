@@ -39,10 +39,11 @@ export default function Dashboard() {
       </div>
 
       {/* Large screens: Online now beside the conversations, staying in view
-          while the list scrolls. Smaller screens: one under the other. */}
+          while the list scrolls. Tablets: one under the other. Phones: not
+          shown; the conversation list's green dots show who is online. */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <ConversationsCard onOpen={open} />
-        <div className="lg:sticky lg:top-20">
+        <div className="hidden sm:block lg:sticky lg:top-20">
           <OnlineCard onOpen={open} />
         </div>
       </div>
