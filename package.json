@@ -8,7 +8,7 @@
     "start": "next start -p 3001",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx scripts/crypto-check.ts && tsx scripts/cloudinary-check.ts && tsx scripts/keybackup-check.ts && tsx scripts/preview-check.ts && tsx scripts/requests-check.ts && tsx scripts/auth-hash-check.ts && tsx scripts/recovery-check.ts && tsx scripts/login-secret-check.ts",
+    "test": "tsx scripts/crypto-check.ts && tsx scripts/cloudinary-check.ts && tsx scripts/keybackup-check.ts && tsx scripts/preview-check.ts && tsx scripts/requests-check.ts && tsx scripts/auth-hash-check.ts && tsx scripts/recovery-check.ts && tsx scripts/login-secret-check.ts && tsx scripts/about-check.ts",
     "test:realtime": "tsx scripts/presence-check.ts && tsx scripts/handshake-check.ts && tsx scripts/messaging-check.ts && tsx scripts/persistence-check.ts && tsx scripts/media-check.ts && tsx scripts/unread-check.ts && tsx scripts/reactions-check.ts && tsx scripts/disappear-check.ts && tsx scripts/edit-check.ts && tsx scripts/offline-check.ts && tsx scripts/profile-check.ts && tsx scripts/block-delete-check.ts",
     "test:api": "tsx scripts/ticket-check.ts && tsx scripts/recovery-api-check.ts && tsx scripts/account-api-check.ts",
     "party:dev": "wrangler dev",

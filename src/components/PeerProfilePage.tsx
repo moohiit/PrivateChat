@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -16,6 +16,7 @@ import {
 import Avatar from "@/components/Avatar";
 import { AvatarMorph } from "@/components/PageTransition";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import PeerCard from "@/components/PeerCard";
 import { useLobby } from "@/lib/client/lobby";
 import { isProfileMissing, reloadProfile, useProfile } from "@/lib/client/profile";
 import { openChat } from "@/lib/client/chat-route";
@@ -48,6 +49,7 @@ export default function PeerProfilePage({ userId }: { userId: string }) {
   const username = convo?.peer.username || profile?.username || "";
   const name = profile?.displayName || username;
   const verifyRef = useRef<HTMLElement>(null);
+  const [cardOpen, setCardOpen] = useState(false);
 
   // Their details may have changed since the picture was cached.
   useEffect(() => {
@@ -84,9 +86,16 @@ export default function PeerProfilePage({ userId }: { userId: string }) {
     <Shell onBack={() => goBack(router, "/")}>
       <section className="surface flex flex-col items-center px-5 pb-6 pt-8 text-center">
         <span className="relative">
-          <AvatarMorph userId={userId}>
-            <Avatar name={name || "?"} avatar={profile?.avatar} size={112} />
-          </AvatarMorph>
+          <button
+            type="button"
+            onClick={() => setCardOpen(true)}
+            aria-label={`See ${name}'s picture`}
+            className="rounded-full transition-transform duration-200 hover:scale-[1.03] active:scale-95"
+          >
+            <AvatarMorph userId={userId}>
+              <Avatar name={name || "?"} avatar={profile?.avatar} size={112} />
+            </AvatarMorph>
+          </button>
           {isOnline && (
             <span className="dot dot-live absolute bottom-1.5 right-1.5 h-4 w-4 rounded-full border-[3px] border-bg-elevated bg-accent" />
           )}
@@ -136,6 +145,9 @@ export default function PeerProfilePage({ userId }: { userId: string }) {
 
       <section className="surface p-4 sm:p-5">
         <h3 className="mb-3 text-sm font-medium tracking-tight">About</h3>
+        {profile?.about && (
+          <p className="mb-4 whitespace-pre-line break-words text-sm leading-relaxed">{profile.about}</p>
+        )}
         {profile?.dob || profile?.gender ? (
           <ul className="flex flex-col divide-y divide-border-soft rounded-xl border border-border-soft text-sm">
             {profile.dob && (
@@ -152,6 +164,16 @@ export default function PeerProfilePage({ userId }: { userId: string }) {
           </p>
         )}
       </section>
+
+      {username && (
+        <PeerCard
+          userId={userId}
+          username={username}
+          open={cardOpen}
+          onOpenChange={setCardOpen}
+          onProfilePage
+        />
+      )}
 
       {convo && (
         <section
