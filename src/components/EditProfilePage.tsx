@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, AtSign, Camera, Eye, EyeOff, Lock, Trash2, X } from "lucide-react";
+import { ArrowLeft, AtSign, Camera, Lock, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import Avatar from "@/components/Avatar";
 import { CardAction, PictureCard } from "@/components/PeerCard";
@@ -261,9 +261,16 @@ export default function EditProfilePage({
             <h2 className="text-sm font-medium tracking-tight">Personal details</h2>
 
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="dob" className="text-xs text-muted">
-                Date of birth
-              </label>
+              <div className="flex items-center justify-between gap-4">
+                <label htmlFor="dob" className="text-xs text-muted">
+                  Date of birth
+                </label>
+                <VisibilitySwitch
+                  label="Show my date of birth"
+                  on={form.showDob}
+                  onChange={(v) => set("showDob", v)}
+                />
+              </div>
               <div className="flex items-center gap-2">
                 <input
                   id="dob"
@@ -287,18 +294,19 @@ export default function EditProfilePage({
                 )}
               </div>
               {dobProblem && <span className="text-xs text-danger">{dobProblem}</span>}
-              <VisibilitySwitch
-                id="show-dob"
-                label="Show my date of birth"
-                on={form.showDob}
-                onChange={(v) => set("showDob", v)}
-              />
             </div>
 
             <div className="flex flex-col gap-2">
-              <span id="gender-label" className="text-xs text-muted">
-                Gender
-              </span>
+              <div className="flex items-center justify-between gap-4">
+                <span id="gender-label" className="text-xs text-muted">
+                  Gender
+                </span>
+                <VisibilitySwitch
+                  label="Show my gender"
+                  on={form.showGender}
+                  onChange={(v) => set("showGender", v)}
+                />
+              </div>
               <div role="radiogroup" aria-labelledby="gender-label" className="flex flex-wrap gap-2">
                 {GENDERS.map((g) => {
                   const on = form.gender === g;
@@ -320,12 +328,6 @@ export default function EditProfilePage({
                   );
                 })}
               </div>
-              <VisibilitySwitch
-                id="show-gender"
-                label="Show my gender"
-                on={form.showGender}
-                onChange={(v) => set("showGender", v)}
-              />
             </div>
           </section>
 
@@ -567,49 +569,37 @@ function UsernameCard({ userId, username }: { userId: string; username: string }
   );
 }
 
-/** A show/hide switch for one personal detail: on means everyone who opens the profile sees it. */
+/**
+ * A show/hide switch for one personal detail, on the same line as its label:
+ * on means everyone who opens the profile sees it. Its name is for screen
+ * readers and the hover tip; on screen the switch alone is enough.
+ */
 function VisibilitySwitch({
-  id,
   label,
   on,
   onChange,
 }: {
-  id: string;
   label: string;
   on: boolean;
   onChange: (on: boolean) => void;
 }) {
   return (
-    <div className="mt-1 flex items-center justify-between gap-4 rounded-xl bg-inset px-3 py-2.5">
-      <div className="flex min-w-0 items-center gap-2.5">
-        {on ? (
-          <Eye className="h-4 w-4 shrink-0 text-accent" aria-hidden />
-        ) : (
-          <EyeOff className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-        )}
-        <div className="min-w-0">
-          <p id={`${id}-label`} className="text-sm">
-            {label}
-          </p>
-          <p className="text-xs text-faint">{on ? "Everyone can see it" : "Only you can see it"}</p>
-        </div>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-labelledby={`${id}-label`}
-        onClick={() => onChange(!on)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-          on ? "bg-accent-fill" : "bg-surface-strong"
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      title={on ? `${label}: everyone can see it` : `${label}: only you can see it`}
+      onClick={() => onChange(!on)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+        on ? "bg-accent-fill" : "bg-surface-strong ring-1 ring-inset ring-border-strong"
+      }`}
+    >
+      <span
+        className={`inline-block h-5 w-5 transform rounded-full bg-bg shadow-sm transition-transform ${
+          on ? "translate-x-5" : "translate-x-0.5"
         }`}
-      >
-        <span
-          className={`inline-block h-5 w-5 transform rounded-full bg-bg transition-transform ${
-            on ? "translate-x-5" : "translate-x-0.5"
-          }`}
-        />
-      </button>
-    </div>
+      />
+    </button>
   );
 }
