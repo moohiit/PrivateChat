@@ -135,6 +135,7 @@ export default function EditProfilePage({
       <div className="flex items-center gap-2">
         <Link
           href="/"
+          transitionTypes={["nav-back"]}
           aria-label="Back to conversations"
           className="grid h-9 w-9 place-items-center rounded-lg text-faint hover:bg-surface-strong hover:text-foreground"
         >

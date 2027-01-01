@@ -467,3 +467,93 @@ html.theme-switching::view-transition-new(root) {
   background-image: radial-gradient(120% 80% at 100% 100%, color-mix(in srgb, var(--accent-fill) 9%, transparent), transparent 70%);
 }
 [data-chat-panel] [role="log"] { transition: background-color 0.3s ease; }
+
+/* Someone's picture card: pops up with a bounce that settles over a second,
+   the picture easing in a little behind it and the three actions rising in
+   one after another. Closing is quick. */
+@keyframes peer-card-in {
+  0% { opacity: 0; transform: scale(0.55) translateY(14px); }
+  28% { opacity: 1; transform: scale(1.06) translateY(0); }
+  46% { transform: scale(0.97); }
+  64% { transform: scale(1.02); }
+  82% { transform: scale(0.995); }
+  100% { transform: scale(1); }
+}
+@keyframes peer-card-out {
+  to { opacity: 0; transform: scale(0.92) translateY(6px); }
+}
+@keyframes peer-card-photo { from { transform: scale(1.18); } }
+@keyframes peer-card-action { from { opacity: 0; transform: translateY(8px); } }
+.peer-card[data-state="open"] { animation: peer-card-in 1s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.peer-card[data-state="closed"] { animation: peer-card-out 0.18s ease-in forwards; }
+.peer-card[data-state="open"] .aspect-square > div:first-child { animation: peer-card-photo 1s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.peer-card[data-state="open"] .grid-cols-3 > button { animation: peer-card-action 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.peer-card[data-state="open"] .grid-cols-3 > button:nth-child(1) { animation-delay: 0.22s; }
+.peer-card[data-state="open"] .grid-cols-3 > button:nth-child(2) { animation-delay: 0.3s; }
+.peer-card[data-state="open"] .grid-cols-3 > button:nth-child(3) { animation-delay: 0.38s; }
+
+/* The Verify button lands on the safety number: it glows once. */
+@keyframes verify-flash {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  30% { box-shadow: 0 0 0 3px var(--accent-edge), 0 0 40px -6px var(--accent-glow); }
+}
+.verify-flash { animation: verify-flash 1.6s ease-in-out; }
+
+/* Page changes (PageTransition, src/lib/client/nav.ts): forward slides the
+   new page in from the right, back from the left, anything else
+   cross-fades; the old page leaves quickly so the two don't compete. Clicks
+   pass through while it runs. */
+::view-transition { pointer-events: none; }
+@keyframes vt-fade-in { from { opacity: 0; } }
+@keyframes vt-fade-out { to { opacity: 0; } }
+@keyframes vt-slide { from { translate: var(--vt-from) 0; } to { translate: var(--vt-to) 0; } }
+@keyframes vt-rise { from { translate: 0 10px; } }
+
+::view-transition-old(.nav-forward) {
+  --vt-from: 0; --vt-to: -48px;
+  animation: 160ms ease-in both vt-fade-out, 380ms cubic-bezier(0.4, 0, 0.2, 1) both vt-slide;
+}
+::view-transition-new(.nav-forward) {
+  --vt-from: 48px; --vt-to: 0;
+  animation: 240ms ease-out 120ms both vt-fade-in, 380ms cubic-bezier(0.4, 0, 0.2, 1) both vt-slide;
+}
+::view-transition-old(.nav-back) {
+  --vt-from: 0; --vt-to: 48px;
+  animation: 160ms ease-in both vt-fade-out, 380ms cubic-bezier(0.4, 0, 0.2, 1) both vt-slide;
+}
+::view-transition-new(.nav-back) {
+  --vt-from: -48px; --vt-to: 0;
+  animation: 240ms ease-out 120ms both vt-fade-in, 380ms cubic-bezier(0.4, 0, 0.2, 1) both vt-slide;
+}
+::view-transition-old(.page-fade) { animation: 150ms ease-in both vt-fade-out; }
+::view-transition-new(.page-fade) { animation: 260ms ease-out 100ms both vt-fade-in, 360ms cubic-bezier(0.22, 1, 0.36, 1) both vt-rise; }
+
+/* The same person's avatar moving between pages. */
+::view-transition-group(.morph) { animation-duration: 420ms; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); z-index: 50; }
+
+/* Back through history (the page starts that transition itself): the whole
+   page slides right while the header stays put. */
+html.history-back .site-header { view-transition-name: site-header; }
+html.history-back::view-transition-group(site-header) { animation: none; z-index: 100; }
+html.history-back::view-transition-old(site-header) { display: none; }
+html.history-back::view-transition-new(site-header) { animation: none; }
+html.history-back::view-transition-old(root) {
+  --vt-from: 0; --vt-to: 48px;
+  animation: 160ms ease-in both vt-fade-out, 380ms cubic-bezier(0.4, 0, 0.2, 1) both vt-slide;
+}
+html.history-back::view-transition-new(root) {
+  --vt-from: -48px; --vt-to: 0;
+  animation: 240ms ease-out 120ms both vt-fade-in, 380ms cubic-bezier(0.4, 0, 0.2, 1) both vt-slide;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+  .peer-card[data-state],
+  .peer-card[data-state] *,
+  .verify-flash { animation: none !important; }
+}

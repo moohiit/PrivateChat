@@ -68,13 +68,13 @@ export default function ProfileMenu({
           </div>
           <DropdownMenu.Separator className="my-1 h-px bg-border-soft" />
           <DropdownMenu.Item asChild className={ITEM}>
-            <Link href="/profile">
+            <Link href="/profile" transitionTypes={["nav-forward"]}>
               <UserPen className={ICON} aria-hidden />
               Edit profile
             </Link>
           </DropdownMenu.Item>
           <DropdownMenu.Item asChild className={ITEM}>
-            <Link href="/settings">
+            <Link href="/settings" transitionTypes={["nav-forward"]}>
               <Settings className={ICON} aria-hidden />
               Settings
             </Link>

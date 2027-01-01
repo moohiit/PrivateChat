@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import ChatPage from "@/components/ChatPage";
+import PageTransition from "@/components/PageTransition";
 
 export const metadata: Metadata = {
   title: "Chat",
@@ -15,5 +16,9 @@ export default async function Chat({
 }) {
   if (!(await getSession())) redirect("/login");
   const { conversationId } = await params;
-  return <ChatPage conversationId={conversationId} />;
+  return (
+    <PageTransition>
+      <ChatPage conversationId={conversationId} />
+    </PageTransition>
+  );
 }

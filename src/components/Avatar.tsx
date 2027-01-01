@@ -25,12 +25,16 @@ export default function Avatar({
   name,
   avatar,
   size = 36,
+  square = false,
 }: {
   name: string;
   avatar?: string | null;
   size?: number;
+  /** A square tile (the profile card's big picture) instead of a circle. */
+  square?: boolean;
 }) {
   const px = `${size}px`;
+  const shape = square ? "" : "rounded-full";
   if (avatar) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
@@ -40,7 +44,7 @@ export default function Avatar({
         width={size}
         height={size}
         style={{ width: px, height: px }}
-        className="shrink-0 rounded-full object-cover"
+        className={`shrink-0 object-cover ${shape}`}
       />
     );
   }
@@ -55,7 +59,7 @@ export default function Avatar({
         color: `hsl(${h} 85% 72%)`,
         fontSize: `${Math.round(size * 0.4)}px`,
       }}
-      className="grid shrink-0 place-items-center rounded-full font-semibold"
+      className={`grid shrink-0 place-items-center font-semibold ${shape}`}
     >
       {initials(name)}
     </span>

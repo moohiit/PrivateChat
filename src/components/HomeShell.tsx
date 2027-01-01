@@ -62,9 +62,9 @@ function Frame({
   const width = pathname === "/" ? "max-w-3xl lg:max-w-6xl" : "max-w-3xl";
   return (
     <div className="flex min-h-[100dvh] flex-col">
-      <header className="sticky top-0 z-10 border-b border-border-soft bg-bg/70 backdrop-blur">
+      <header className="site-header sticky top-0 z-10 border-b border-border-soft bg-bg/70 backdrop-blur">
         <div className={`mx-auto flex w-full ${width} items-center justify-between gap-2 px-4 py-3 sm:px-6`}>
-          <Link href="/" aria-label="Conversations" className="rounded-lg">
+          <Link href="/" transitionTypes={["nav-back"]} aria-label="Conversations" className="rounded-lg">
             <Brand size="sm" compact />
           </Link>
           <div className="flex items-center gap-1.5 sm:gap-2.5">
