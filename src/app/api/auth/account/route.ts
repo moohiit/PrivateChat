@@ -8,13 +8,14 @@ import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
 import { partyHttpOrigin } from "@/lib/party-host";
 import { DELETE_USER_AUDIENCE } from "@/lib/protocol";
+import { cloudinaryConfig, deleteAvatar } from "@/lib/cloudinary";
 
 /**
  * Delete the signed-in account. Needs the passphrase (its login secret) as well
  * as the session. The Worker erases the account's lobby data and every
  * conversation it was in, with stored messages and media, first; only when that
  * succeeds are the account row, key backup and recovery copy deleted, so a
- * failure can be retried.
+ * failure can be retried. A profile picture on Cloudinary is deleted last.
  */
 export async function DELETE(req: Request) {
   const session = await getSession();
@@ -61,6 +62,13 @@ export async function DELETE(req: Request) {
   }
 
   await deleteUserRows(user.id);
+  // Then the profile picture on Cloudinary, if there is one. The account is
+  // already gone, so a problem here is logged, not returned.
+  try {
+    await deleteAvatar(cloudinaryConfig(), user.id, user.avatar ?? null);
+  } catch (err) {
+    console.warn("avatar cleanup skipped", err instanceof Error ? err.message : err);
+  }
   await destroySession();
   return NextResponse.json({ ok: true });
 }

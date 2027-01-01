@@ -64,7 +64,7 @@ Paste the generated value into `.env` as `JWT_SECRET=...`, then create `.dev.var
 echo "JWT_SECRET=<the same value>" > .dev.vars
 ```
 
-`.env.example` already points the database at a local file (`file:./local.db`) and the realtime host at `127.0.0.1:8787`, which is where `wrangler dev` listens.
+`.env.example` already points the database at a local file (`file:./local.db`) and the realtime host at `127.0.0.1:8787`, which is where `wrangler dev` listens. The Cloudinary variables are optional: fill all three to keep profile pictures on Cloudinary, or leave them empty to keep them in the database.
 
 ### 3. Create the database tables
 
@@ -87,7 +87,7 @@ Open two different browsers (or one normal and one private window), create two a
 npm run lint
 npm run typecheck          # the app
 npm run party:typecheck    # the Worker
-npm test                   # standalone checks: crypto, key backup, preview rules, request rules, sign-in, recovery codes, login secret
+npm test                   # standalone checks: crypto, Cloudinary avatars, key backup, preview rules, request rules, sign-in, recovery codes, login secret
 npm run test:realtime      # needs `npm run party:dev` and the database from .env
 npm run test:api           # needs the Worker and the app; set APP_URL if not on :3000
 ```

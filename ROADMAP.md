@@ -35,7 +35,7 @@ size of attachments) to include Cloudflare. The server never receives the passph
 a login secret that cannot unlock the key; SECURITY.md lists what is still visible.
 
 ### What is stored where
-- **Turso (libSQL):** `users(id, username, public_key, pwd_hash, auth_version, created_at, display_name, avatar)` (`pwd_hash` is the Argon2id hash of the login secret), `key_backups` (the passphrase-wrapped private key), `recovery_keys` (the copy locked by the recovery code, and the hash of its auth value) and `rate_limits` (hashed keys and counts).
+- **Turso (libSQL):** `users(id, username, public_key, pwd_hash, auth_version, created_at, display_name, avatar)` (`pwd_hash` is the Argon2id hash of the login secret; `avatar` is a Cloudinary URL, or a small data URL without Cloudinary), `key_backups` (the passphrase-wrapped private key), `recovery_keys` (the copy locked by the recovery code, and the hash of its auth value) and `rate_limits` (hashed keys and counts).
 - **Conversation DO storage:** members, the mode (Normal or Secure) and any save request, the disappearing timer; in Normal, `{id, from, ciphertext, iv, media, sentAt, ...}` per message and its delivery receipt.
 - **Lobby DO storage:** contacts, blocks, unread counts, visibility, unanswered chat requests and notices for people who were offline, and per conversation the last message's time, sender, kind and id (plus its ciphertext in a Normal chat).
 - **DO memory (ephemeral):** presence, socket↔user map.

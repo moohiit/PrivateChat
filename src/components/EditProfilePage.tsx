@@ -109,7 +109,7 @@ export default function EditProfilePage({
     setBusy(true);
     setError(null);
     const next: Form = { ...form, displayName: form.displayName.trim() };
-    const problem = await saveOwnProfile({
+    const result = await saveOwnProfile({
       userId,
       username,
       displayName: next.displayName || null,
@@ -119,12 +119,15 @@ export default function EditProfilePage({
       showPersonal: next.showPersonal,
     });
     setBusy(false);
-    if (problem) {
-      setError(problem);
+    if (result.error !== null) {
+      setError(result.error);
       return;
     }
-    setSaved(next);
-    setForm(next);
+    // Keep what the server stored (a new picture's URL), so the next save
+    // sends it back unchanged instead of uploading the picture again.
+    const stored: Form = { ...next, avatar: result.avatar };
+    setSaved(stored);
+    setForm(stored);
     toast.success("Profile saved.");
   }
 

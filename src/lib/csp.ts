@@ -22,6 +22,15 @@ const connectSrc = [
   "blob:",
 ].join(" ");
 
+// Profile pictures on Cloudinary, limited to this app's own cloud.
+const cloudinaryCloud = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ?? "";
+const imgSrc = [
+  "'self'",
+  "data:",
+  "blob:",
+  ...(cloudinaryCloud ? [`https://res.cloudinary.com/${cloudinaryCloud}/`] : []),
+].join(" ");
+
 export function pageCsp(nonce: string): string {
   const isDev = process.env.NODE_ENV !== "production";
   return [
@@ -32,7 +41,7 @@ export function pageCsp(nonce: string): string {
     // Inline style attributes (animations, dialogs, notices) stay allowed. A
     // nonce here would switch 'unsafe-inline' off, so there is none.
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    `img-src ${imgSrc}`,
     // Voice messages play from decrypted blob: URLs; without this, media-src
     // falls back to default-src 'self' and the browser blocks every <audio> blob.
     "media-src 'self' blob: data:",

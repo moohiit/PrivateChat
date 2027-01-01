@@ -83,10 +83,13 @@ Import the repository in Vercel and set these environment variables:
 | `JWT_SECRET` | the shared secret, same as the Worker's |
 | `NEXT_PUBLIC_PARTYKIT_HOST` | the Worker host from step 2, without `https://` |
 | `NEXT_PUBLIC_SITE_URL` | optional; the public address of the site, for link previews. Left unset, the project's production domain on Vercel is used. |
+| `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME` | optional; Cloudinary cloud name, from the console Dashboard. Set it with the two below to keep profile pictures on Cloudinary. |
+| `CLOUDINARY_API_KEY` | optional; from Settings > API Keys in the Cloudinary console |
+| `CLOUDINARY_API_SECRET` | optional; from the same page. Server-only: it never reaches the browser. |
 
 Deploy. It is a standard Next.js build with no custom server.
 
-`NEXT_PUBLIC_PARTYKIT_HOST` is read at **build** time: it is compiled into the browser code and into the Content Security Policy (`connect-src`). If the Worker host changes, redeploy the app.
+`NEXT_PUBLIC_PARTYKIT_HOST` is read at **build** time: it is compiled into the browser code and into the Content Security Policy (`connect-src`). If the Worker host changes, redeploy the app. `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME` is the same (it goes into `img-src`), so redeploy after setting or changing the Cloudinary variables. Pictures saved before then stay in the database until their owner next saves the profile, when they move to Cloudinary.
 
 Check it:
 

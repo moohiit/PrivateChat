@@ -10,7 +10,7 @@ This document says what PrivateChat protects, what it does not, and what is plan
 - The server stores only an encrypted copy of your private key and never the key itself, and it never receives the passphrase: the browser sends a login secret derived from it, which cannot unlock the key. Accounts made before this send their passphrase once more, at their next sign-in, and are then upgraded.
 - The servers are trusted to deliver honestly. Encryption stops them reading or forging messages; it does not stop them dropping, re-sending or reordering them.
 
-There are three servers: the Next.js app on Vercel (pages, sign-in, key and token routes), a Cloudflare Worker with Durable Objects and R2 (realtime relay, conversation list, media), and a Turso database (accounts).
+There are three servers: the Next.js app on Vercel (pages, sign-in, key and token routes), a Cloudflare Worker with Durable Objects and R2 (realtime relay, conversation list, media), and a Turso database (accounts). Profile pictures can optionally be kept on Cloudinary instead of in the database (see below).
 
 ## Cryptography
 
@@ -58,6 +58,8 @@ Messages saved before this format have no additional data and their file details
 | Private key | only the wrapped copy | no | only the wrapped copy |
 
 "Ciphertext only" means the server holds bytes it has no key for. It does not mean nothing can be learned: sizes and timing are visible.
+
+**Profile pictures on Cloudinary.** When the Cloudinary variables are set, a new profile picture is cropped to 512 px and re-encoded as WebP in the browser (which drops location and camera metadata), sent to the app, and uploaded by the app to Cloudinary with the API secret, which stays on the server. The database then holds the picture's address instead of the image. Only profile pictures go there; chat photos, voice notes and files never do. The address has a random part, so it cannot be guessed from the user id, but anyone who has it can open the picture without signing in, and Cloudinary sees the IP address of each browser that loads one. The app stores only addresses it got back from its own upload. A replaced or removed picture is deleted from Cloudinary, and so is the picture of a deleted account. Without the variables, pictures stay in the database as small data URLs.
 
 ## Verifying a contact
 

@@ -1,9 +1,11 @@
 "use client";
 
+import { sizedAvatarUrl } from "@/lib/avatar-url";
+
 /**
  * Round avatar: shows the user's uploaded image, or a deterministic colored
  * monogram fallback derived from their name. Sizes are explicit px so it stays
- * crisp on mobile.
+ * crisp on mobile. A Cloudinary picture is fetched at a size that suits.
  */
 
 function initials(name: string): string {
@@ -39,7 +41,7 @@ export default function Avatar({
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={avatar}
+        src={sizedAvatarUrl(avatar, size)}
         alt=""
         width={size}
         height={size}
