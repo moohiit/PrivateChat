@@ -6,16 +6,21 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, AtSign, Camera, Eye, EyeOff, Lock, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import Avatar from "@/components/Avatar";
+import { CardAction, PictureCard } from "@/components/PeerCard";
 import { changeUsername } from "@/lib/client/auth";
 import {
   compressAvatar,
   loadOwnProfile,
+  saveOwnAbout,
   saveOwnProfile,
+  useProfile,
   setCachedUsername,
 } from "@/lib/client/profile";
 import {
   GENDERS,
   GENDER_LABELS,
+  ABOUT_EDITS_PER_DAY,
+  MAX_ABOUT,
   MIN_DOB,
   isValidDob,
   todayIso,
@@ -23,6 +28,8 @@ import {
 } from "@/lib/profile-fields";
 
 type Form = {
+  /** Saved on its own (limited to 3 changes a day), so not part of the form's Save. */
+  about: string;
   displayName: string;
   avatar: string | null;
   dob: string;
@@ -30,7 +37,7 @@ type Form = {
   showPersonal: boolean;
 };
 
-const EMPTY: Form = { displayName: "", avatar: null, dob: "", gender: null, showPersonal: false };
+const EMPTY: Form = { about: "", displayName: "", avatar: null, dob: "", gender: null, showPersonal: false };
 
 const USERNAME = /^[A-Za-z0-9_]+$/;
 
@@ -53,6 +60,7 @@ export default function EditProfilePage({
   const [saved, setSaved] = useState<Form | null>(null);
   const [form, setForm] = useState<Form>(EMPTY);
   const [busy, setBusy] = useState(false);
+  const [pictureOpen, setPictureOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -61,6 +69,7 @@ export default function EditProfilePage({
     void loadOwnProfile().then((p) => {
       if (!alive) return;
       const loaded: Form = {
+        about: p?.about ?? "",
         displayName: p?.displayName ?? "",
         avatar: p?.avatar ?? null,
         dob: p?.dob ?? "",
@@ -151,7 +160,14 @@ export default function EditProfilePage({
           <section className="surface flex flex-col gap-5 p-4 sm:p-5">
             <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-5">
               <div className="relative">
-                <Avatar name={name} avatar={form.avatar} size={96} />
+                <button
+                  type="button"
+                  onClick={() => setPictureOpen(true)}
+                  aria-label="See your picture"
+                  className="rounded-full transition-transform duration-200 hover:scale-[1.03] active:scale-95"
+                >
+                  <Avatar name={name} avatar={form.avatar} size={96} />
+                </button>
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
@@ -196,6 +212,8 @@ export default function EditProfilePage({
               />
             </div>
 
+            <AboutEditor userId={userId} initial={saved.about} />
+
             <label className="flex flex-col gap-1.5">
               <span className="text-xs text-muted">Display name</span>
               <input
@@ -210,6 +228,27 @@ export default function EditProfilePage({
               </span>
             </label>
           </section>
+
+          <PictureCard
+            open={pictureOpen}
+            onOpenChange={setPictureOpen}
+            name={name}
+            avatar={form.avatar}
+            subtitle={form.avatar !== saved.avatar ? "Save changes to keep this" : `@${username}`}
+          >
+            <CardAction
+              label="Change picture"
+              onClick={() => fileRef.current?.click()}
+              icon={<Camera className="h-5 w-5" aria-hidden />}
+            />
+            <CardAction
+              label="Delete picture"
+              danger
+              disabled={!form.avatar}
+              onClick={() => set("avatar", null)}
+              icon={<Trash2 className="h-5 w-5" aria-hidden />}
+            />
+          </PictureCard>
 
           <section className="surface flex flex-col gap-5 p-4 sm:p-5">
             <h2 className="text-sm font-medium tracking-tight">Personal details</h2>
@@ -338,6 +377,109 @@ export default function EditProfilePage({
       )}
 
       <UsernameCard userId={userId} username={username} />
+    </div>
+  );
+}
+
+/** When the next About change is allowed, in this person's own time. */
+function retryTime(at: number): string {
+  return new Date(at).toLocaleString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/**
+ * The About text, right under the picture. It saves on its own: it can
+ * change 3 times in any 24 hours, and a change past that shows when the next
+ * one is allowed.
+ */
+function AboutEditor({ userId, initial }: { userId: string; initial: string }) {
+  const profile = useProfile(userId);
+  const [saved, setSaved] = useState(initial);
+  const [text, setText] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [limitAt, setLimitAt] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const left = profile?.aboutEditsLeft ?? ABOUT_EDITS_PER_DAY;
+  const changed = text.trim() !== saved.trim();
+
+  async function save() {
+    if (!changed || busy) return;
+    setBusy(true);
+    setError(null);
+    const result = await saveOwnAbout(userId, text);
+    setBusy(false);
+    if (result.ok) {
+      setSaved(result.about ?? "");
+      setText(result.about ?? "");
+      setLimitAt(null);
+      toast.success("About saved.");
+    } else if ("retryAt" in result) {
+      setLimitAt(result.retryAt);
+    } else {
+      setError(result.error);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor="about" className="text-xs text-muted">
+        About
+      </label>
+      <textarea
+        id="about"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setLimitAt(null);
+          setError(null);
+        }}
+        maxLength={MAX_ABOUT}
+        rows={3}
+        placeholder="Write a little about yourself"
+        aria-describedby="about-note"
+        className="field resize-none px-3 py-2.5 text-base leading-relaxed text-foreground sm:text-sm"
+      />
+      <div className="flex items-start justify-between gap-3">
+        <div id="about-note" className="min-w-0 text-[0.7rem]">
+          {limitAt ? (
+            <p role="alert" className="text-xs font-medium text-danger">
+              You&apos;ve reached the limit of {ABOUT_EDITS_PER_DAY} changes in 24 hours. You can edit your About
+              again on {retryTime(limitAt)}.
+            </p>
+          ) : error ? (
+            <p role="alert" className="text-xs text-danger">
+              {error}
+            </p>
+          ) : (
+            <p className="text-faint">
+              Everyone who opens your profile can read it.{" "}
+              {left > 0
+                ? `${left} of ${ABOUT_EDITS_PER_DAY} changes left in 24 hours.`
+                : profile?.aboutRetryAt
+                  ? `No changes left until ${retryTime(profile.aboutRetryAt)}.`
+                  : "No changes left for now."}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="identifier text-[0.7rem] text-faint">
+            {text.length}/{MAX_ABOUT}
+          </span>
+          <button
+            type="button"
+            onClick={() => void save()}
+            disabled={!changed || busy}
+            className="btn-accent rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+          >
+            {busy ? "Saving…" : "Save about"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

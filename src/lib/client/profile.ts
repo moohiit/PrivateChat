@@ -18,8 +18,11 @@ export type Profile = {
   avatar: string | null;
   dob?: string | null;
   gender?: Gender | null;
+  about?: string | null;
   /** Only on your own profile. */
   showPersonal?: boolean;
+  aboutEditsLeft?: number;
+  aboutRetryAt?: number | null;
 };
 
 const cache = new Map<string, Profile>();
@@ -188,4 +191,35 @@ export async function compressAvatar(file: File, dim = 128): Promise<string> {
   ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, dim, dim);
   bitmap.close?.();
   return canvas.toDataURL("image/webp", 0.8);
+}
+
+export type AboutResult =
+  | { ok: true; about: string | null; remaining: number }
+  | { ok: false; retryAt: number }
+  | { ok: false; error: string };
+
+/** Save your About text (3 changes in any 24 hours) and update the cache. */
+export async function saveOwnAbout(userId: string, about: string): Promise<AboutResult> {
+  let res: Response;
+  try {
+    res = await fetch("/api/users/about", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ about }),
+    });
+  } catch {
+    return { ok: false, error: "Couldn't reach the server. Check your connection." };
+  }
+  const data = await res.json().catch(() => null);
+  if (res.status === 429 && typeof data?.retryAt === "number") {
+    const p = cache.get(userId);
+    if (p) cache.set(userId, { ...p, aboutEditsLeft: 0, aboutRetryAt: data.retryAt });
+    notify();
+    return { ok: false, retryAt: data.retryAt };
+  }
+  if (!res.ok || !data?.ok) return { ok: false, error: (data?.error as string) || "Couldn't save your About." };
+  const p = cache.get(userId);
+  if (p) cache.set(userId, { ...p, about: data.about, aboutEditsLeft: data.remaining, aboutRetryAt: data.retryAt ?? null });
+  notify();
+  return { ok: true, about: data.about, remaining: data.remaining };
 }

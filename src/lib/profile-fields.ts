@@ -49,3 +49,30 @@ export function formatDob(value: string): string {
     timeZone: "UTC",
   });
 }
+
+/* ---------------------------------- About --------------------------------- */
+
+export const MAX_ABOUT = 200;
+/** How many times the About text can change in any 24 hours. */
+export const ABOUT_EDITS_PER_DAY = 3;
+export const ABOUT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Trim, fold runs of blank lines, keep at most MAX_ABOUT characters' worth. */
+export function normalizeAbout(value: string): string {
+  return value.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * The About edits still inside the last 24 hours, how many more are allowed
+ * now, and (when none are) when the next one is: 24 hours after the oldest
+ * edit in the window.
+ */
+export function aboutAllowance(
+  edits: readonly number[],
+  now: number,
+): { recent: number[]; remaining: number; retryAt: number | null } {
+  const recent = edits.filter((t) => Number.isFinite(t) && now - t < ABOUT_WINDOW_MS && t <= now).sort((a, b) => a - b);
+  const remaining = Math.max(0, ABOUT_EDITS_PER_DAY - recent.length);
+  const retryAt = remaining > 0 ? null : recent[recent.length - ABOUT_EDITS_PER_DAY] + ABOUT_WINDOW_MS;
+  return { recent, remaining, retryAt };
+}

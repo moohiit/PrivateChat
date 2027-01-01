@@ -486,11 +486,11 @@ html.theme-switching::view-transition-new(root) {
 @keyframes peer-card-action { from { opacity: 0; transform: translateY(8px); } }
 .peer-card[data-state="open"] { animation: peer-card-in 1s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .peer-card[data-state="closed"] { animation: peer-card-out 0.18s ease-in forwards; }
-.peer-card[data-state="open"] .aspect-square > div:first-child { animation: peer-card-photo 1s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.peer-card[data-state="open"] .grid-cols-3 > button { animation: peer-card-action 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.peer-card[data-state="open"] .grid-cols-3 > button:nth-child(1) { animation-delay: 0.22s; }
-.peer-card[data-state="open"] .grid-cols-3 > button:nth-child(2) { animation-delay: 0.3s; }
-.peer-card[data-state="open"] .grid-cols-3 > button:nth-child(3) { animation-delay: 0.38s; }
+.peer-card[data-state="open"] .peer-card-photo { animation: peer-card-photo 1s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.peer-card[data-state="open"] .peer-card-actions > button { animation: peer-card-action 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.peer-card[data-state="open"] .peer-card-actions > button:nth-child(1) { animation-delay: 0.22s; }
+.peer-card[data-state="open"] .peer-card-actions > button:nth-child(2) { animation-delay: 0.3s; }
+.peer-card[data-state="open"] .peer-card-actions > button:nth-child(3) { animation-delay: 0.38s; }
 
 /* The Verify button lands on the safety number: it glows once. */
 @keyframes verify-flash {

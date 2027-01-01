@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { ensureAuthVersionColumn } from "./account-auth";
-import { isGender, type Gender } from "./profile-fields";
+import { aboutAllowance, isGender, type Gender } from "./profile-fields";
 
 /**
  * Account registry access: the `users` table (username, public key, passphrase
@@ -23,6 +23,9 @@ export type UserRow = {
   dob?: string | null;
   gender?: string | null;
   show_personal?: number | null;
+  about?: string | null;
+  /** JSON list of the times (ms) the About text changed, for the daily limit. */
+  about_edits?: string | null;
 };
 
 
@@ -47,7 +50,12 @@ export type Profile = {
   avatar: string | null;
   dob: string | null;
   gender: Gender | null;
+  /** What they wrote about themselves; everyone signed in can read it. */
+  about: string | null;
   showPersonal?: boolean;
+  /** Own profile only: About edits left in the current 24 hours, and when the next one is allowed if none are. */
+  aboutEditsLeft?: number;
+  aboutRetryAt?: number | null;
 };
 
 export function toPublicUser(row: UserRow): PublicUser {
@@ -69,8 +77,14 @@ export function toProfile(row: UserRow, self = false): Profile {
     avatar: row.avatar ?? null,
     dob: shown ? (row.dob ?? null) : null,
     gender: shown && isGender(row.gender) ? row.gender : null,
+    about: row.about ?? null,
   };
-  if (self) profile.showPersonal = row.show_personal === 1;
+  if (self) {
+    profile.showPersonal = row.show_personal === 1;
+    const allowance = aboutAllowance(parseEdits(row.about_edits), Date.now());
+    profile.aboutEditsLeft = allowance.remaining;
+    profile.aboutRetryAt = allowance.retryAt;
+  }
   return profile;
 }
 
@@ -83,6 +97,8 @@ export function ensurePersonalColumns(): Promise<void> {
       "ALTER TABLE users ADD COLUMN dob TEXT",
       "ALTER TABLE users ADD COLUMN gender TEXT",
       "ALTER TABLE users ADD COLUMN show_personal INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE users ADD COLUMN about TEXT",
+      "ALTER TABLE users ADD COLUMN about_edits TEXT",
     ]) {
       try {
         await db.execute(sql);
@@ -95,6 +111,53 @@ export function ensurePersonalColumns(): Promise<void> {
     throw err;
   });
   return personalReady;
+}
+
+function parseEdits(raw: string | null | undefined): number[] {
+  if (!raw) return [];
+  try {
+    const list: unknown = JSON.parse(raw);
+    return Array.isArray(list) ? list.filter((t): t is number => typeof t === "number") : [];
+  } catch {
+    return [];
+  }
+}
+
+export type AboutSave =
+  | { ok: true; about: string | null; remaining: number; retryAt: number | null }
+  | { ok: false; retryAt: number };
+
+/**
+ * Change the About text, at most ABOUT_EDITS_PER_DAY times in any 24 hours.
+ * Saving the same text again does not count. The write only lands if no
+ * other save changed the list of edits meanwhile, so two tabs cannot both
+ * take the last one.
+ */
+export async function saveAbout(userId: string, about: string | null, now = Date.now()): Promise<AboutSave> {
+  await ensurePersonalColumns();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await db.execute({
+      sql: "SELECT about, about_edits FROM users WHERE id = ? LIMIT 1",
+      args: [userId],
+    });
+    const row = res.rows[0] as unknown as { about: string | null; about_edits: string | null } | undefined;
+    if (!row) throw new Error("no such user");
+    const { recent, remaining } = aboutAllowance(parseEdits(row.about_edits), now);
+    if ((row.about ?? null) === about) {
+      return { ok: true, about, remaining, retryAt: remaining > 0 ? null : aboutAllowance(recent, now).retryAt };
+    }
+    if (remaining === 0) return { ok: false, retryAt: aboutAllowance(recent, now).retryAt! };
+    const next = [...recent, now];
+    const update = await db.execute({
+      sql: "UPDATE users SET about = ?, about_edits = ? WHERE id = ? AND about_edits IS ?",
+      args: [about, JSON.stringify(next), userId, row.about_edits],
+    });
+    if (update.rowsAffected === 1) {
+      const after = aboutAllowance(next, now);
+      return { ok: true, about, remaining: after.remaining, retryAt: after.retryAt };
+    }
+  }
+  throw new Error("about save kept colliding");
 }
 
 export async function updatePersonal(

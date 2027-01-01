@@ -34,6 +34,11 @@ ALTER TABLE users ADD COLUMN dob TEXT;            -- YYYY-MM-DD
 ALTER TABLE users ADD COLUMN gender TEXT;         -- male | female | trans | undisclosed
 ALTER TABLE users ADD COLUMN show_personal INTEGER NOT NULL DEFAULT 0;
 
+-- About: a short text everyone signed in can read, changed at most 3 times in
+-- any 24 hours (about_edits is the JSON list of the times it changed).
+ALTER TABLE users ADD COLUMN about TEXT;
+ALTER TABLE users ADD COLUMN about_edits TEXT;
+
 -- Encrypted key backup: the private key, wrapped client-side with a
 -- PBKDF2(passphrase)->AES-GCM key, so another device can restore it. Only this
 -- ciphertext is stored; the passphrase is not, and (for version 2 accounts) it
