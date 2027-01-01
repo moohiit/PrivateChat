@@ -11,7 +11,11 @@ import { MAX_IMAGE_BYTES, MAX_FILE_BYTES } from "@/lib/client/media";
 import { startWavRecording, type WavRecorder } from "@/lib/client/recorder";
 import { useProfile } from "@/lib/client/profile";
 import { useLobby } from "@/lib/client/lobby";
+import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
+import PeerCard, { profileHref } from "@/components/PeerCard";
+import { AvatarMorph } from "@/components/PageTransition";
+import { goForward } from "@/lib/client/nav";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import ChatModeBanners, { GoSecureDialog } from "@/components/ChatModeBar";
 import TimerPicker from "@/components/timer/TimerPicker";
@@ -186,6 +190,8 @@ export default function ChatView({
   const [matchBack, setMatchBack] = useState(0);
   // Opened from the chat menu.
   const [viewOpen, setViewOpen] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
+  const router = useRouter();
   const [customOpen, setCustomOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
@@ -432,17 +438,26 @@ export default function ChatView({
             >
               <ChevronLeft className="h-5 w-5" aria-hidden />
             </button>
-            <button
-              onClick={() => setViewOpen(true)}
-              className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-0.5 pr-2 text-left transition-colors hover:bg-surface-strong/60"
-              aria-label={`View @${peer.username}`}
-            >
-              <span className="relative shrink-0">
-                <Avatar name={peerName} avatar={peerProfile?.avatar} size={38} />
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setCardOpen(true)}
+                aria-label={`See ${peerName}'s picture`}
+                className="relative shrink-0 rounded-full transition-transform duration-200 hover:scale-105 active:scale-95"
+              >
+                <AvatarMorph userId={peer.userId}>
+                  <Avatar name={peerName} avatar={peerProfile?.avatar} size={38} />
+                </AvatarMorph>
                 {peerOnline && (
                   <span className="dot dot-live absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-bg bg-accent sm:border-surface" />
                 )}
-              </span>
+              </button>
+            <button
+              type="button"
+              onClick={() => goForward(router, profileHref(peer.userId))}
+              className="flex min-w-0 flex-1 items-center rounded-xl py-0.5 pr-2 text-left transition-colors hover:bg-surface-strong/60"
+              aria-label={`View @${peer.username}'s profile`}
+            >
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-sm font-semibold">{peerName}</span>
@@ -473,6 +488,14 @@ export default function ChatView({
                 </span>
               </span>
             </button>
+            </div>
+            <PeerCard
+              userId={peer.userId}
+              username={peer.username}
+              open={cardOpen}
+              onOpenChange={setCardOpen}
+              inChat
+            />
             <DisappearCountdown
               messages={messages}
               ttl={disappearTtl}

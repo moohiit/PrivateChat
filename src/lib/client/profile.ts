@@ -25,6 +25,13 @@ export type Profile = {
 const cache = new Map<string, Profile>();
 const pending = new Map<string, Promise<Profile | null>>();
 const subscribers = new Set<() => void>();
+/** Ids the server has no account for (deleted, or never existed). */
+const missing = new Set<string>();
+
+/** After useProfile has asked: the server has no such account. */
+export function isProfileMissing(userId: string): boolean {
+  return missing.has(userId);
+}
 
 function notify() {
   for (const fn of subscribers) fn();
@@ -38,7 +45,13 @@ async function fetchProfile(userId: string): Promise<Profile | null> {
       const res = await fetch(
         `/api/users/profile?userId=${encodeURIComponent(userId)}`,
       );
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (res.status === 404 || res.status === 400) {
+          missing.add(userId);
+          notify();
+        }
+        return null;
+      }
       const { profile } = (await res.json()) as { profile: Profile };
       cache.set(userId, profile);
       notify();
@@ -51,6 +64,25 @@ async function fetchProfile(userId: string): Promise<Profile | null> {
   })();
   pending.set(userId, p);
   return p;
+}
+
+/** Fetch someone's profile again (it may have changed), keeping the cached copy meanwhile. */
+export async function reloadProfile(userId: string): Promise<void> {
+  try {
+    const res = await fetch(`/api/users/profile?userId=${encodeURIComponent(userId)}`);
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 400) {
+        missing.add(userId);
+        notify();
+      }
+      return;
+    }
+    const { profile } = (await res.json()) as { profile: Profile };
+    cache.set(userId, profile);
+    notify();
+  } catch {
+    /* keep what is cached */
+  }
 }
 
 /** Subscribe a component to a peer's profile (fetches once, updates on change). */

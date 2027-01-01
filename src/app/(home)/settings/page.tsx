@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import SettingsPage from "@/components/SettingsPage";
+import PageTransition from "@/components/PageTransition";
 
 export const metadata: Metadata = {
   title: "Settings",
@@ -11,5 +12,9 @@ export const metadata: Metadata = {
 export default async function Settings() {
   const session = await getSession();
   if (!session) redirect("/login");
-  return <SettingsPage username={session.username} />;
+  return (
+    <PageTransition>
+      <SettingsPage username={session.username} />
+    </PageTransition>
+  );
 }

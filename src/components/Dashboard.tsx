@@ -14,6 +14,9 @@ import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useProfile } from "@/lib/client/profile";
 import { openChat } from "@/lib/client/chat-route";
+import { goForward } from "@/lib/client/nav";
+import PeerCard, { profileHref } from "@/components/PeerCard";
+import { AvatarMorph } from "@/components/PageTransition";
 import { useChatPrefs } from "@/lib/client/chat-prefs";
 import type { Conversation, SaveRequestState } from "@/lib/protocol";
 
@@ -336,6 +339,8 @@ function ConversationRow({
   onAcceptKey: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
+  const router = useRouter();
   const profile = useProfile(userId);
   const name = profile?.displayName || username;
   const status = crypto?.status ?? "deriving";
@@ -365,22 +370,32 @@ function ConversationRow({
     <li className="rounded-lg bg-surface-strong px-3 py-2.5">
       <div className="flex items-center justify-between gap-3">
         <span className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="relative shrink-0">
-            <Avatar name={name} avatar={profile?.avatar} size={38} />
+          <button
+            type="button"
+            onClick={() => setCardOpen(true)}
+            aria-label={`See ${name}'s picture`}
+            className="relative shrink-0 rounded-full transition-transform duration-200 hover:scale-105 active:scale-95"
+          >
+            <AvatarMorph userId={userId}>
+              <Avatar name={name} avatar={profile?.avatar} size={38} />
+            </AvatarMorph>
             <span
               className="absolute -bottom-0.5 -right-0.5 grid h-4 w-4 place-items-center rounded-full bg-surface-strong"
               title={badge.text}
             >
               <ShieldGlyph color={badge.color} />
             </span>
-          </span>
+          </button>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
-              <span
-                className={`truncate text-sm ${unread > 0 ? "font-semibold" : ""}`}
+              <button
+                type="button"
+                onClick={() => goForward(router, profileHref(userId))}
+                title={`View @${username}'s profile`}
+                className={`truncate text-left text-sm decoration-accent/60 underline-offset-2 hover:underline ${unread > 0 ? "font-semibold" : ""}`}
               >
                 {name}
-              </span>
+              </button>
               {muted && (
                 <BellOff className="h-3 w-3 shrink-0 text-faint" aria-label="muted" />
               )}
@@ -422,6 +437,8 @@ function ConversationRow({
           </button>
         </span>
       </div>
+
+      <PeerCard userId={userId} username={username} open={cardOpen} onOpenChange={setCardOpen} />
 
       {status === "key-changed" && (
         <div
