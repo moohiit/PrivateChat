@@ -3,11 +3,14 @@
 import { useEffect, useState } from "react";
 
 import type { Gender } from "@/lib/profile-fields";
+import { AVATAR_UPLOAD_DIM } from "@/lib/avatar-url";
 
 /**
  * Profile fetching/updating: display name and avatar, and the date of birth
- * and gender when the person shows them (always, for your own). Avatars are
- * small square WebP data URLs. A tiny module-level cache + subscriber set
+ * and gender when the person shows them (always, for your own). An avatar is
+ * a Cloudinary URL, or (older ones, or without Cloudinary) a small square WebP
+ * data URL. A new one is sent as a data URL and the server answers with what
+ * it stored. A tiny module-level cache + subscriber set
  * keeps every Avatar/header in sync after an edit without prop-drilling.
  */
 
@@ -124,7 +127,7 @@ export function setCachedUsername(userId: string, username: string): void {
 /**
  * Save the signed-in user's profile and update the local cache. Personal
  * details are sent only when given, so they are left as they are otherwise.
- * Resolves to an error message, or null when saved.
+ * Resolves to an error message, or to the avatar as the server stored it.
  */
 export async function saveOwnProfile(input: {
   userId: string;
@@ -134,7 +137,7 @@ export async function saveOwnProfile(input: {
   dob?: string | null;
   gender?: Gender | null;
   showPersonal?: boolean;
-}): Promise<string | null> {
+}): Promise<{ error: string } | { error: null; avatar: string | null }> {
   const personal = input.showPersonal !== undefined;
   let res: Response;
   try {
@@ -150,32 +153,43 @@ export async function saveOwnProfile(input: {
       }),
     });
   } catch {
-    return "Couldn't reach the server. Check your connection.";
+    return { error: "Couldn't reach the server. Check your connection." };
   }
+  const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const data = await res.json().catch(() => null);
     const error = (data?.error as string | undefined) ?? "";
-    if (error === "avatar too large") return "That picture is too large.";
-    if (error === "name too long") return "The name can be at most 40 characters.";
-    return error || "Couldn't save your profile.";
+    if (error === "avatar too large") return { error: "That picture is too large." };
+    if (error === "picture upload failed") {
+      return { error: "Couldn't upload the picture. Try again in a moment." };
+    }
+    if (error === "name too long") return { error: "The name can be at most 40 characters." };
+    return { error: error || "Couldn't save your profile." };
   }
+  // A new picture comes back as the address the server stored it at.
+  const stored = (data?.profile as { avatar?: unknown } | undefined)?.avatar;
+  const avatar = typeof stored === "string" ? stored : stored === null ? null : input.avatar;
   const prev = cache.get(input.userId);
   cache.set(input.userId, {
     ...prev,
     userId: input.userId,
     username: input.username,
     displayName: input.displayName,
-    avatar: input.avatar,
+    avatar,
     ...(personal
       ? { dob: input.dob ?? null, gender: input.gender ?? null, showPersonal: input.showPersonal }
       : {}),
   });
   notify();
-  return null;
+  return { error: null, avatar };
 }
 
-/** Compress an image File into a small square WebP data URL for an avatar. */
-export async function compressAvatar(file: File, dim = 128): Promise<string> {
+/**
+ * Crop an image File to a square WebP data URL for an avatar: 512 px when it
+ * goes to Cloudinary (which serves smaller copies), 128 px when it is stored
+ * in the database. Drawing it on a canvas also drops the photo's metadata
+ * (location, camera) before it leaves the device.
+ */
+export async function compressAvatar(file: File, dim = AVATAR_UPLOAD_DIM): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const side = Math.min(bitmap.width, bitmap.height);
   const sx = (bitmap.width - side) / 2;

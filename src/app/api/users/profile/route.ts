@@ -2,16 +2,20 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { getUserById, toProfile, updatePersonal, updateProfile } from "@/lib/users";
 import { isGender, isValidDob, type Gender } from "@/lib/profile-fields";
+import { decideAvatar } from "@/lib/avatar-input";
+import { cloudinaryConfig, deleteAvatar, uploadAvatar } from "@/lib/cloudinary";
 
 /**
  * Profile: display name and avatar, which everyone signed in can see, and the
  * date of birth and gender, which others see only while the account shows
  * them. GET with ?userId= returns that user's profile; without it returns your
  * own. POST updates your own. Never message content.
+ *
+ * A new avatar arrives as an image data URL. With Cloudinary configured it is
+ * uploaded there and its URL stored; otherwise the data URL itself is stored.
  */
 
 const MAX_NAME = 40;
-const MAX_AVATAR = 96 * 1024; // base64 data URL cap (~64 KB of image bytes)
 
 export async function GET(req: Request) {
   const session = await getSession();
@@ -60,16 +64,15 @@ export async function POST(req: Request) {
     displayName = t.length > 0 ? t : null;
   }
 
-  // Normalize avatar: must be a small image data URL, or null to clear.
-  let avatar: string | null = null;
-  if (typeof body.avatar === "string" && body.avatar.length > 0) {
-    if (!body.avatar.startsWith("data:image/")) {
-      return NextResponse.json({ error: "invalid avatar" }, { status: 400 });
-    }
-    if (body.avatar.length > MAX_AVATAR) {
-      return NextResponse.json({ error: "avatar too large" }, { status: 400 });
-    }
-    avatar = body.avatar;
+  const user = await getUserById(session.userId);
+  if (!user) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  const current = user.avatar ?? null;
+  const cloudinary = cloudinaryConfig();
+  const action = decideAvatar(body.avatar, current, cloudinary !== null);
+  if (action.kind === "error") {
+    return NextResponse.json({ error: action.error }, { status: 400 });
   }
 
   // Personal details: only when this request sends them (the older profile
@@ -93,8 +96,31 @@ export async function POST(req: Request) {
     }
   }
 
-  await updateProfile(session.userId, { displayName, avatar });
+  // Upload last, once everything else is valid, so a rejected save leaves no
+  // picture behind on Cloudinary.
+  let avatar: string | null;
+  if (action.kind === "keep") avatar = current;
+  else if (action.kind === "clear") avatar = null;
+  else if (action.kind === "store") avatar = action.dataUrl;
+  else {
+    try {
+      avatar = await uploadAvatar(cloudinary!, session.userId, action.dataUrl);
+    } catch (err) {
+      console.error("avatar upload failed", err instanceof Error ? err.message : err);
+      return NextResponse.json({ error: "picture upload failed" }, { status: 502 });
+    }
+  }
+
+  try {
+    await updateProfile(session.userId, { displayName, avatar });
+  } catch (err) {
+    // The new picture was never saved: don't leave it on Cloudinary.
+    if (action.kind === "upload") await deleteAvatar(cloudinary, session.userId, avatar);
+    throw err;
+  }
   if (personal) await updatePersonal(session.userId, { dob, gender, showPersonal });
+  // The picture it replaced (or that was removed) is deleted from Cloudinary.
+  if (current !== avatar) await deleteAvatar(cloudinary, session.userId, current);
   return NextResponse.json({
     ok: true,
     profile: personal ? { displayName, avatar, dob, gender, showPersonal } : { displayName, avatar },
