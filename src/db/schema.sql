@@ -27,12 +27,15 @@ ALTER TABLE users ADD COLUMN avatar TEXT;       -- small base64 data URL (webp)
 -- server. The app also adds this column on first use.
 ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 1;
 
--- Personal details, optional. Shown to others only while show_personal = 1;
--- otherwise only the account itself reads them. The app also adds these
+-- Personal details, optional. Each is shown to others only while its switch
+-- is on: show_personal for the date of birth, show_gender for the gender
+-- (NULL on accounts from before it was separate: it then follows
+-- show_personal). Otherwise only the account itself reads them. The app also adds these
 -- columns on first use (src/lib/users.ts).
 ALTER TABLE users ADD COLUMN dob TEXT;            -- YYYY-MM-DD
 ALTER TABLE users ADD COLUMN gender TEXT;         -- male | female | trans | undisclosed
 ALTER TABLE users ADD COLUMN show_personal INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN show_gender INTEGER;
 
 -- About: a short text everyone signed in can read, changed at most 3 times in
 -- any 24 hours (about_edits is the JSON list of the times it changed).

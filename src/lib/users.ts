@@ -22,7 +22,10 @@ export type UserRow = {
   /** Absent until the columns exist (see ensurePersonalColumns). */
   dob?: string | null;
   gender?: string | null;
+  /** 1 = others see the date of birth (and, while show_gender is unset, the gender). */
   show_personal?: number | null;
+  /** 1 = others see the gender; null = follow show_personal (accounts from before it was separate). */
+  show_gender?: number | null;
   about?: string | null;
   /** JSON list of the times (ms) the About text changed, for the daily limit. */
   about_edits?: string | null;
@@ -40,7 +43,7 @@ export type PublicUser = {
 
 /**
  * Profile fields (no key material). Date of birth and gender are filled in
- * for others only when the account chose to show them; `showPersonal` is sent
+ * for others only when the account chose to show each; `showDob` and `showGender` are sent
  * only to the account itself.
  */
 export type Profile = {
@@ -52,7 +55,8 @@ export type Profile = {
   gender: Gender | null;
   /** What they wrote about themselves; everyone signed in can read it. */
   about: string | null;
-  showPersonal?: boolean;
+  showDob?: boolean;
+  showGender?: boolean;
   /** Own profile only: About edits left in the current 24 hours, and when the next one is allowed if none are. */
   aboutEditsLeft?: number;
   aboutRetryAt?: number | null;
@@ -69,18 +73,20 @@ export function toPublicUser(row: UserRow): PublicUser {
 }
 
 export function toProfile(row: UserRow, self = false): Profile {
-  const shown = self || row.show_personal === 1;
+  const dobShown = row.show_personal === 1;
+  const genderShown = (row.show_gender ?? row.show_personal) === 1;
   const profile: Profile = {
     userId: row.id,
     username: row.username,
     displayName: row.display_name ?? null,
     avatar: row.avatar ?? null,
-    dob: shown ? (row.dob ?? null) : null,
-    gender: shown && isGender(row.gender) ? row.gender : null,
+    dob: self || dobShown ? (row.dob ?? null) : null,
+    gender: (self || genderShown) && isGender(row.gender) ? row.gender : null,
     about: row.about ?? null,
   };
   if (self) {
-    profile.showPersonal = row.show_personal === 1;
+    profile.showDob = dobShown;
+    profile.showGender = genderShown;
     const allowance = aboutAllowance(parseEdits(row.about_edits), Date.now());
     profile.aboutEditsLeft = allowance.remaining;
     profile.aboutRetryAt = allowance.retryAt;
@@ -90,13 +96,14 @@ export function toProfile(row: UserRow, self = false): Profile {
 
 let personalReady: Promise<void> | null = null;
 
-/** Adds users.dob, gender and show_personal on first use (SQLite has no ADD COLUMN IF NOT EXISTS). */
+/** Adds users.dob, gender, show_personal, show_gender and the About columns on first use (SQLite has no ADD COLUMN IF NOT EXISTS). */
 export function ensurePersonalColumns(): Promise<void> {
   personalReady ??= (async () => {
     for (const sql of [
       "ALTER TABLE users ADD COLUMN dob TEXT",
       "ALTER TABLE users ADD COLUMN gender TEXT",
       "ALTER TABLE users ADD COLUMN show_personal INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE users ADD COLUMN show_gender INTEGER",
       "ALTER TABLE users ADD COLUMN about TEXT",
       "ALTER TABLE users ADD COLUMN about_edits TEXT",
     ]) {
@@ -162,12 +169,12 @@ export async function saveAbout(userId: string, about: string | null, now = Date
 
 export async function updatePersonal(
   userId: string,
-  input: { dob: string | null; gender: Gender | null; showPersonal: boolean },
+  input: { dob: string | null; gender: Gender | null; showDob: boolean; showGender: boolean },
 ): Promise<void> {
   await ensurePersonalColumns();
   await db.execute({
-    sql: "UPDATE users SET dob = ?, gender = ?, show_personal = ? WHERE id = ?",
-    args: [input.dob, input.gender, input.showPersonal ? 1 : 0, userId],
+    sql: "UPDATE users SET dob = ?, gender = ?, show_personal = ?, show_gender = ? WHERE id = ?",
+    args: [input.dob, input.gender, input.showDob ? 1 : 0, input.showGender ? 1 : 0, userId],
   });
 }
 

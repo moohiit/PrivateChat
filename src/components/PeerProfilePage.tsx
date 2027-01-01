@@ -6,12 +6,10 @@ import {
   ArrowLeft,
   Ban,
   Cake,
-  EyeOff,
   MessageCircle,
   ShieldAlert,
   ShieldCheck,
   UserPlus,
-  UserRound,
 } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import { AvatarMorph } from "@/components/PageTransition";
@@ -31,6 +29,8 @@ import { GENDER_LABELS, formatDob } from "@/lib/profile-fields";
 export default function PeerProfilePage({ userId }: { userId: string }) {
   const router = useRouter();
   const profile = useProfile(userId);
+  // "Prefer not to describe" is not a description: no tag for it.
+  const shownGender = profile?.gender && profile.gender !== "undisclosed" ? profile.gender : null;
   const {
     conversations,
     convoCrypto,
@@ -143,27 +143,35 @@ export default function PeerProfilePage({ userId }: { userId: string }) {
         </div>
       </section>
 
-      <section className="surface p-4 sm:p-5">
-        <h3 className="mb-3 text-sm font-medium tracking-tight">About</h3>
-        {profile?.about && (
-          <p className="mb-4 whitespace-pre-line break-words text-sm leading-relaxed">{profile.about}</p>
-        )}
-        {profile?.dob || profile?.gender ? (
-          <ul className="flex flex-col divide-y divide-border-soft rounded-xl border border-border-soft text-sm">
+      {!profile ? (
+        <section className="surface p-4 text-sm text-faint sm:p-5">Loading…</section>
+      ) : (
+        (profile.about || profile.dob || shownGender) && (
+          <section className="surface p-4 sm:p-5">
+            <h3 className="mb-3 text-sm font-medium tracking-tight">About</h3>
+            {profile.about && (
+              <p className="whitespace-pre-line break-words text-sm leading-relaxed">{profile.about}</p>
+            )}
             {profile.dob && (
-              <Row icon={<Cake className="h-4 w-4 text-muted" />} label="Birthday" value={formatDob(profile.dob)} />
+              <p className={`flex items-center gap-2 text-sm ${profile.about ? "mt-3" : ""}`}>
+                <Cake className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+                <span className="text-muted">Birthday</span>
+                <span>{formatDob(profile.dob)}</span>
+              </p>
             )}
-            {profile.gender && (
-              <Row icon={<UserRound className="h-4 w-4 text-muted" />} label="Gender" value={GENDER_LABELS[profile.gender]} />
+            {shownGender && (
+              <span
+                data-testid="gender-tag"
+                className={`inline-flex items-center rounded-full border border-border-soft bg-inset px-3 py-1 text-xs font-medium ${
+                  profile.about || profile.dob ? "mt-3" : ""
+                }`}
+              >
+                {GENDER_LABELS[shownGender]}
+              </span>
             )}
-          </ul>
-        ) : (
-          <p className="flex items-center gap-2 text-sm text-faint">
-            <EyeOff className="h-4 w-4 shrink-0" aria-hidden />
-            {profile ? "Birthday and gender are private." : "Loading…"}
-          </p>
-        )}
-      </section>
+          </section>
+        )
+      )}
 
       {username && (
         <PeerCard
@@ -242,15 +250,5 @@ function Shell({ onBack, children }: { onBack: () => void; children: React.React
       </div>
       {children}
     </div>
-  );
-}
-
-function Row({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
-  return (
-    <li className="flex items-center gap-3 px-3 py-2.5">
-      <span aria-hidden>{icon}</span>
-      <span className="flex-1">{label}</span>
-      <span className="text-xs text-faint">{value}</span>
-    </li>
   );
 }

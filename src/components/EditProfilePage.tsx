@@ -34,10 +34,11 @@ type Form = {
   avatar: string | null;
   dob: string;
   gender: Gender | null;
-  showPersonal: boolean;
+  showDob: boolean;
+  showGender: boolean;
 };
 
-const EMPTY: Form = { about: "", displayName: "", avatar: null, dob: "", gender: null, showPersonal: false };
+const EMPTY: Form = { about: "", displayName: "", avatar: null, dob: "", gender: null, showDob: false, showGender: false };
 
 const USERNAME = /^[A-Za-z0-9_]+$/;
 
@@ -74,7 +75,8 @@ export default function EditProfilePage({
         avatar: p?.avatar ?? null,
         dob: p?.dob ?? "",
         gender: p?.gender ?? null,
-        showPersonal: p?.showPersonal ?? false,
+        showDob: p?.showDob ?? false,
+        showGender: p?.showGender ?? false,
       };
       setSaved(loaded);
       setForm(loaded);
@@ -93,7 +95,8 @@ export default function EditProfilePage({
       form.avatar !== saved.avatar ||
       form.dob !== saved.dob ||
       form.gender !== saved.gender ||
-      form.showPersonal !== saved.showPersonal);
+      form.showDob !== saved.showDob ||
+      form.showGender !== saved.showGender);
   const dobProblem = form.dob && !isValidDob(form.dob) ? "Enter a real date, not in the future." : null;
 
   async function onPick(e: React.ChangeEvent<HTMLInputElement>) {
@@ -125,7 +128,8 @@ export default function EditProfilePage({
       avatar: next.avatar,
       dob: next.dob || null,
       gender: next.gender,
-      showPersonal: next.showPersonal,
+      showDob: next.showDob,
+      showGender: next.showGender,
     });
     setBusy(false);
     if (result.error !== null) {
@@ -283,6 +287,12 @@ export default function EditProfilePage({
                 )}
               </div>
               {dobProblem && <span className="text-xs text-danger">{dobProblem}</span>}
+              <VisibilitySwitch
+                id="show-dob"
+                label="Show my date of birth"
+                on={form.showDob}
+                onChange={(v) => set("showDob", v)}
+              />
             </div>
 
             <div className="flex flex-col gap-2">
@@ -310,42 +320,12 @@ export default function EditProfilePage({
                   );
                 })}
               </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-4 rounded-xl bg-inset p-3">
-              <div className="flex min-w-0 items-start gap-3">
-                {form.showPersonal ? (
-                  <Eye className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden />
-                ) : (
-                  <EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden />
-                )}
-                <div className="min-w-0">
-                  <p id="show-personal-label" className="text-sm font-medium">
-                    {form.showPersonal ? "Shown to everyone" : "Private"}
-                  </p>
-                  <p className="mt-0.5 text-xs text-faint">
-                    {form.showPersonal
-                      ? "People who view your profile see your date of birth and gender."
-                      : "Only you can see your date of birth and gender."}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={form.showPersonal}
-                aria-labelledby="show-personal-label"
-                onClick={() => set("showPersonal", !form.showPersonal)}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                  form.showPersonal ? "bg-accent-fill" : "bg-surface-strong"
-                }`}
-              >
-                <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-bg transition-transform ${
-                    form.showPersonal ? "translate-x-5" : "translate-x-0.5"
-                  }`}
-                />
-              </button>
+              <VisibilitySwitch
+                id="show-gender"
+                label="Show my gender"
+                on={form.showGender}
+                onChange={(v) => set("showGender", v)}
+              />
             </div>
           </section>
 
@@ -584,5 +564,52 @@ function UsernameCard({ userId, username }: { userId: string; username: string }
         </button>
       </div>
     </form>
+  );
+}
+
+/** A show/hide switch for one personal detail: on means everyone who opens the profile sees it. */
+function VisibilitySwitch({
+  id,
+  label,
+  on,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <div className="mt-1 flex items-center justify-between gap-4 rounded-xl bg-inset px-3 py-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        {on ? (
+          <Eye className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+        ) : (
+          <EyeOff className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+        )}
+        <div className="min-w-0">
+          <p id={`${id}-label`} className="text-sm">
+            {label}
+          </p>
+          <p className="text-xs text-faint">{on ? "Everyone can see it" : "Only you can see it"}</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-labelledby={`${id}-label`}
+        onClick={() => onChange(!on)}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+          on ? "bg-accent-fill" : "bg-surface-strong"
+        }`}
+      >
+        <span
+          className={`inline-block h-5 w-5 transform rounded-full bg-bg transition-transform ${
+            on ? "translate-x-5" : "translate-x-0.5"
+          }`}
+        />
+      </button>
+    </div>
   );
 }
