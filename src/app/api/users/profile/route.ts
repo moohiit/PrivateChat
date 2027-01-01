@@ -46,6 +46,9 @@ export async function POST(req: Request) {
     avatar?: unknown;
     dob?: unknown;
     gender?: unknown;
+    showDob?: unknown;
+    showGender?: unknown;
+    /** From pages before the two switches: both at once. */
     showPersonal?: unknown;
   };
   try {
@@ -77,10 +80,12 @@ export async function POST(req: Request) {
 
   // Personal details: only when this request sends them (the older profile
   // editor sends name and avatar alone, and must not clear them).
-  const personal = "dob" in body || "gender" in body || "showPersonal" in body;
+  const personal =
+    "dob" in body || "gender" in body || "showDob" in body || "showGender" in body || "showPersonal" in body;
   let dob: string | null = null;
   let gender: Gender | null = null;
-  const showPersonal = body.showPersonal === true;
+  const showDob = "showDob" in body ? body.showDob === true : body.showPersonal === true;
+  const showGender = "showGender" in body ? body.showGender === true : body.showPersonal === true;
   if (personal) {
     if (body.dob !== null && body.dob !== undefined && body.dob !== "") {
       if (!isValidDob(body.dob)) {
@@ -118,11 +123,11 @@ export async function POST(req: Request) {
     if (action.kind === "upload") await deleteAvatar(cloudinary, session.userId, avatar);
     throw err;
   }
-  if (personal) await updatePersonal(session.userId, { dob, gender, showPersonal });
+  if (personal) await updatePersonal(session.userId, { dob, gender, showDob, showGender });
   // The picture it replaced (or that was removed) is deleted from Cloudinary.
   if (current !== avatar) await deleteAvatar(cloudinary, session.userId, current);
   return NextResponse.json({
     ok: true,
-    profile: personal ? { displayName, avatar, dob, gender, showPersonal } : { displayName, avatar },
+    profile: personal ? { displayName, avatar, dob, gender, showDob, showGender } : { displayName, avatar },
   });
 }

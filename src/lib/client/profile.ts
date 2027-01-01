@@ -23,7 +23,8 @@ export type Profile = {
   gender?: Gender | null;
   about?: string | null;
   /** Only on your own profile. */
-  showPersonal?: boolean;
+  showDob?: boolean;
+  showGender?: boolean;
   aboutEditsLeft?: number;
   aboutRetryAt?: number | null;
 };
@@ -139,9 +140,10 @@ export async function saveOwnProfile(input: {
   avatar: string | null;
   dob?: string | null;
   gender?: Gender | null;
-  showPersonal?: boolean;
+  showDob?: boolean;
+  showGender?: boolean;
 }): Promise<{ error: string } | { error: null; avatar: string | null }> {
-  const personal = input.showPersonal !== undefined;
+  const personal = input.showDob !== undefined || input.showGender !== undefined;
   let res: Response;
   try {
     res = await fetch("/api/users/profile", {
@@ -151,7 +153,12 @@ export async function saveOwnProfile(input: {
         displayName: input.displayName,
         avatar: input.avatar,
         ...(personal
-          ? { dob: input.dob ?? null, gender: input.gender ?? null, showPersonal: input.showPersonal }
+          ? {
+              dob: input.dob ?? null,
+              gender: input.gender ?? null,
+              showDob: input.showDob === true,
+              showGender: input.showGender === true,
+            }
           : {}),
       }),
     });
@@ -179,7 +186,12 @@ export async function saveOwnProfile(input: {
     displayName: input.displayName,
     avatar,
     ...(personal
-      ? { dob: input.dob ?? null, gender: input.gender ?? null, showPersonal: input.showPersonal }
+      ? {
+          dob: input.dob ?? null,
+          gender: input.gender ?? null,
+          showDob: input.showDob === true,
+          showGender: input.showGender === true,
+        }
       : {}),
   });
   notify();
