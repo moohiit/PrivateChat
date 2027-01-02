@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Check, Copy, KeyRound, Loader2, RefreshCw, Shield, ShieldCheck, ShieldHalf, X } from "lucide-react";
+import { Copy, KeyRound, Loader2, RefreshCw, Shield, ShieldCheck, ShieldHalf, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   dropCode,
@@ -59,8 +59,7 @@ export default function VerificationPanel({
   peerName,
   v,
   onClose,
-  onSafetyNumber,
-  className = "banner-in mt-3 rounded-lg border border-border-soft bg-inset p-3",
+  className = "rounded-lg border border-border-soft bg-inset p-3",
 }: {
   conversationId: string;
   selfUserId: string;
@@ -68,7 +67,6 @@ export default function VerificationPanel({
   peerName: string;
   v: UseVerification;
   onClose: () => void;
-  onSafetyNumber: () => void;
   className?: string;
 }) {
   const data = v.data;
@@ -78,7 +76,6 @@ export default function VerificationPanel({
   const dir = (generator: string, verifier: string) =>
     data?.verification.directions.find((d) => d.generatorId === generator && d.verifierId === verifier);
   const iConfirmed = dir(peerUserId, selfUserId)?.status === "VERIFIED";
-  const theyConfirmed = dir(selfUserId, peerUserId)?.status === "VERIFIED";
 
   return (
     <section
@@ -90,8 +87,7 @@ export default function VerificationPanel({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold tracking-tight">Verify this conversation</h2>
             <p className="mt-0.5 text-xs leading-relaxed text-muted">
-              Confirm that you&apos;re communicating with the intended person. Generate a temporary code and share it
-              through another channel, such as a phone call or SMS.
+              You can verify by encrypted code: Generate → Share → Validate and start chatting.
             </p>
           </div>
           <button
@@ -103,13 +99,6 @@ export default function VerificationPanel({
             <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
-
-        {data && (
-          <ul className="flex flex-wrap gap-2 text-xs" aria-label="Verification status">
-            <StatusPill done={iConfirmed} label={`You confirmed ${peerName}'s code`} pending={`You haven't confirmed ${peerName}'s code`} />
-            <StatusPill done={theyConfirmed} label={`${peerName} confirmed your code`} pending={`${peerName} hasn't confirmed your code`} />
-          </ul>
-        )}
 
         {v.error && !data && (
           <p role="alert" className="text-xs text-danger">
@@ -126,15 +115,6 @@ export default function VerificationPanel({
           </p>
         ) : (
           <>
-            <div role="tablist" aria-label="Verification step" className="grid grid-cols-2 gap-2">
-              <TabButton active={tab === "generate"} onClick={() => setTab("generate")} disabled={!data}>
-                Generate
-              </TabButton>
-              <TabButton active={tab === "validate"} onClick={() => setTab("validate")} disabled={!data}>
-                Validate
-              </TabButton>
-            </div>
-
             {tab === "generate" && data && (
               <GeneratePane
                 key="generate"
@@ -156,32 +136,20 @@ export default function VerificationPanel({
                 v={v}
               />
             )}
+            <div role="tablist" aria-label="Verification step" className="grid grid-cols-2 gap-2">
+              <TabButton active={tab === "generate"} onClick={() => setTab("generate")} disabled={!data}>
+                Generate
+              </TabButton>
+              <TabButton active={tab === "validate"} onClick={() => setTab("validate")} disabled={!data}>
+                Validate
+              </TabButton>
+            </div>
+
           </>
         )}
 
-        <p className="text-[0.7rem] leading-relaxed text-faint">
-          This confirms the person who gave you the code is the person you&apos;re chatting with. It doesn&apos;t check
-          the encryption keys; for that,{" "}
-          <button type="button" onClick={onSafetyNumber} className="text-accent underline-offset-2 hover:underline">
-            compare safety numbers
-          </button>
-          .
-        </p>
       </div>
     </section>
-  );
-}
-
-function StatusPill({ done, label, pending }: { done: boolean; label: string; pending: string }) {
-  return (
-    <li
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors duration-300 ${
-        done ? "border-accent/40 bg-accent/10 text-accent" : "border-border-soft text-faint"
-      }`}
-    >
-      {done ? <Check className="h-3 w-3" aria-hidden /> : <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />}
-      {done ? label : pending}
-    </li>
   );
 }
 
@@ -203,10 +171,10 @@ function TabButton({
       aria-selected={active}
       onClick={onClick}
       disabled={disabled}
-      className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
+      className={`rounded-lg border px-3 py-2 text-sm font-medium transition-[color,background-color,border-color,box-shadow,translate] duration-200 ease-out enabled:hover:-translate-y-0.5 enabled:hover:shadow-md enabled:active:translate-y-0 enabled:active:shadow-none disabled:opacity-50 motion-reduce:translate-none ${
         active
-          ? "border-accent/50 bg-accent/10 text-accent"
-          : "border-border-soft text-muted hover:border-border-strong hover:text-foreground"
+          ? "border-accent/50 bg-accent/10 text-accent enabled:hover:bg-accent/20"
+          : "border-border-soft text-muted enabled:hover:border-accent/40 enabled:hover:bg-accent/5 enabled:hover:text-foreground"
       }`}
     >
       {children}
