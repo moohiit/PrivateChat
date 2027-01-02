@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BellOff, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -351,6 +351,21 @@ function ConversationRow({
   const status = crypto?.status ?? "deriving";
   const badge = CRYPTO_LABEL[status] ?? CRYPTO_LABEL.deriving;
   const unread = activity?.unread ?? 0;
+  // The panel stays mounted through its closing slide, then unmounts.
+  const [panelMounted, setPanelMounted] = useState(false);
+  const closeTimer = useRef<number | null>(null);
+  const showPanel = () => {
+    if (closeTimer.current) window.clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+    setPanelMounted(true);
+    // Two frames: the closed state paints first, so the opening slide runs.
+    requestAnimationFrame(() => requestAnimationFrame(() => setOpen(true)));
+  };
+  const hidePanel = () => {
+    setOpen(false);
+    if (closeTimer.current) window.clearTimeout(closeTimer.current);
+    closeTimer.current = window.setTimeout(() => setPanelMounted(false), 360);
+  };
   // One read per row plus live pushes; the timer runs only while the panel is open.
   const verification = useVerification(conversationId, userId, { live: open });
   const verifyStatus = verification.data?.verification.status ?? null;
@@ -443,7 +458,7 @@ function ConversationRow({
           {status === "ready" && (
             <button
               type="button"
-              onClick={() => setOpen((v) => !v)}
+              onClick={() => (open ? hidePanel() : showPanel())}
               aria-label={`Verify this conversation with @${username}`}
               aria-expanded={open}
               title={verifyTip}
@@ -502,16 +517,27 @@ function ConversationRow({
         </div>
       )}
 
-      {open && status === "ready" && (
-        <VerificationPanel
-          conversationId={conversationId}
-          selfUserId={selfUserId}
-          peerUserId={userId}
-          peerName={name}
-          v={verification}
-          onClose={() => setOpen(false)}
-          onSafetyNumber={() => goForward(router, profileHref(userId, true))}
-        />
+      {panelMounted && status === "ready" && (
+        // Slides out of the bottom of the row, and back into it on close.
+        <div
+          data-verify-drawer={open ? "open" : "closed"}
+          className={`grid transition-[grid-template-rows,opacity,transform] duration-[350ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+            open ? "grid-rows-[1fr] translate-y-0 opacity-100" : "pointer-events-none grid-rows-[0fr] -translate-y-2 opacity-0"
+          }`}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <div className="pt-3">
+              <VerificationPanel
+                conversationId={conversationId}
+                selfUserId={selfUserId}
+                peerUserId={userId}
+                peerName={name}
+                v={verification}
+                onClose={hidePanel}
+              />
+            </div>
+          </div>
+        </div>
       )}
     </li>
   );
