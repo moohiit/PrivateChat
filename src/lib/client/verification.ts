@@ -155,9 +155,15 @@ export type UseVerification = {
 /**
  * The authoritative status of one conversation: read on open, on every lobby
  * hint, when the window regains focus, and every 20 s while a code is waiting
- * (30 s otherwise), so it converges even without the socket.
+ * (30 s otherwise), so it converges even without the socket. With
+ * `live: false` (a list of many rows) it reads once and then only on lobby
+ * hints: no timer, no read on focus.
  */
-export function useVerification(cid: string, peer: string): UseVerification {
+export function useVerification(
+  cid: string,
+  peer: string,
+  { live = true }: { live?: boolean } = {},
+): UseVerification {
   const [data, setData] = useState<VerificationStatus | null>(null);
   const [error, setError] = useState<ApiFailure | null>(null);
   const seq = useRef(0);
@@ -191,21 +197,22 @@ export function useVerification(cid: string, peer: string): UseVerification {
     const first = window.setTimeout(() => void refresh(), 0);
     const off = onVerificationUpdated(cid, () => void refresh());
     const onFocus = () => void refresh();
-    window.addEventListener("focus", onFocus);
+    if (live) window.addEventListener("focus", onFocus);
     return () => {
       window.clearTimeout(first);
       off();
       window.removeEventListener("focus", onFocus);
     };
-  }, [cid, refresh]);
+  }, [cid, refresh, live]);
 
   const waiting = !!(data?.challenges.mine || data?.challenges.forMe);
   useEffect(() => {
+    if (!live) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
     }, waiting ? 20_000 : 30_000);
     return () => window.clearInterval(id);
-  }, [refresh, waiting]);
+  }, [refresh, waiting, live]);
 
   return { data, error, refresh, apply };
 }
