@@ -14,7 +14,8 @@ import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useProfile } from "@/lib/client/profile";
 import { openChat } from "@/lib/client/chat-route";
-import PeerCard from "@/components/PeerCard";
+import { goForward } from "@/lib/client/nav";
+import PeerCard, { profileHref } from "@/components/PeerCard";
 import { AvatarMorph } from "@/components/PageTransition";
 import { useChatPrefs } from "@/lib/client/chat-prefs";
 import type { Conversation, SaveRequestState } from "@/lib/protocol";
@@ -339,6 +340,7 @@ function ConversationRow({
 }) {
   const [open, setOpen] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
+  const router = useRouter();
   const profile = useProfile(userId);
   const name = profile?.displayName || username;
   const status = crypto?.status ?? "deriving";
@@ -396,9 +398,15 @@ function ConversationRow({
           </button>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
-              <span className={`truncate text-sm ${unread > 0 ? "font-semibold" : ""}`}>
+              {/* The name alone opens the profile; the rest of the row opens the chat. */}
+              <button
+                type="button"
+                onClick={() => goForward(router, profileHref(userId))}
+                title={`View @${username}'s profile`}
+                className={`pointer-events-auto relative min-w-0 truncate text-left text-sm decoration-accent/60 underline-offset-2 hover:underline ${unread > 0 ? "font-semibold" : ""}`}
+              >
                 {name}
-              </span>
+              </button>
               {muted && (
                 <BellOff className="h-3 w-3 shrink-0 text-faint" aria-label="muted" />
               )}
