@@ -82,6 +82,9 @@ Import the repository in Vercel and set these environment variables:
 | `TURSO_AUTH_TOKEN` | from step 1 |
 | `JWT_SECRET` | the shared secret, same as the Worker's |
 | `NEXT_PUBLIC_PARTYKIT_HOST` | the Worker host from step 2, without `https://` |
+| `VERIFICATION_CODE_SECRET` | a random secret of at least 32 characters, generated like `JWT_SECRET` but **different** from it. It keys the HMAC that stores conversation verification codes. Vercel only: the Worker never sees it. Without it, code verification says it is not set up. |
+| `VERIFICATION_CODE_TTL_SECONDS` | optional; how long a verification code works, default `300` (5 minutes) |
+| `VERIFICATION_MAX_ATTEMPTS` | optional; wrong entries before a code locks, default `5` |
 | `NEXT_PUBLIC_SITE_URL` | optional; the public address of the site, for link previews. Left unset, the project's production domain on Vercel is used. |
 | `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME` | optional; Cloudinary cloud name, from the console Dashboard. Set it with the two below to keep profile pictures on Cloudinary. |
 | `CLOUDINARY_API_KEY` | optional; from Settings > API Keys in the Cloudinary console |

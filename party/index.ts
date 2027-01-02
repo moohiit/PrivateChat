@@ -5,6 +5,7 @@ import {
   verifyConversationTicket,
   verifyDeleteUserToken,
   verifyRenameUserToken,
+  verifyVerificationUpdateToken,
 } from "./auth";
 import { handleMedia } from "./media";
 import type { Env } from "./env";
@@ -85,6 +86,25 @@ async function renameUser(request: Request, env: Env): Promise<Response> {
   return json({ ok: true });
 }
 
+/**
+ * POST /internal/verification-updated: the Next.js API changed a
+ * conversation's verification. The lobby checks the two are still connected
+ * and tells both (every open page) to re-read the status.
+ */
+async function verificationUpdated(request: Request, env: Env): Promise<Response> {
+  const header = request.headers.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  let claims;
+  try {
+    claims = await verifyVerificationUpdateToken(token, env.JWT_SECRET);
+  } catch {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const lobby = await getServerByName(env.Lobby, "main");
+  const sent = await lobby.notifyVerification(claims);
+  return json({ ok: sent });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
@@ -98,6 +118,9 @@ export default {
     }
     if (pathname === "/internal/rename-user" && request.method === "POST") {
       return renameUser(request, env);
+    }
+    if (pathname === "/internal/verification-updated" && request.method === "POST") {
+      return verificationUpdated(request, env);
     }
 
     // Encrypted media (R2) endpoints — handled before realtime routing.

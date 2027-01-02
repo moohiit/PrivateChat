@@ -1,5 +1,10 @@
 import { jwtVerify } from "jose";
-import { CONTACT_CHECK_AUDIENCE, DELETE_USER_AUDIENCE, RENAME_USER_AUDIENCE } from "../src/lib/protocol";
+import {
+  CONTACT_CHECK_AUDIENCE,
+  DELETE_USER_AUDIENCE,
+  RENAME_USER_AUDIENCE,
+  VERIFICATION_UPDATE_AUDIENCE,
+} from "../src/lib/protocol";
 
 /**
  * Claims carried by the short-lived "connect token" that the Next.js (Vercel)
@@ -125,4 +130,49 @@ export async function verifyRenameUserToken(
     throw new Error("invalid rename-user claims");
   }
   return { userId: payload.sub, username: payload.username };
+}
+
+const VERIFICATION_STATUS = new Set(["NOT_VERIFIED", "PARTIALLY_VERIFIED", "MUTUALLY_VERIFIED"]);
+
+export type VerificationUpdateClaims = {
+  userId: string;
+  peerId: string;
+  conversationId: string;
+  status: "NOT_VERIFIED" | "PARTIALLY_VERIFIED" | "MUTUALLY_VERIFIED";
+  updatedAt: string | null;
+};
+
+/**
+ * Server-to-server: a conversation's verification state changed and the two
+ * participants' pages should re-read it. Own audience, 30-second token. It
+ * carries no code and no HMAC, only the state both may see.
+ */
+export async function verifyVerificationUpdateToken(
+  token: string,
+  secret: string,
+): Promise<VerificationUpdateClaims> {
+  if (!token) throw new Error("missing token");
+  if (!secret) throw new Error("missing JWT secret");
+  const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
+    audience: VERIFICATION_UPDATE_AUDIENCE,
+  });
+  if (
+    !payload.sub ||
+    typeof payload.peer !== "string" ||
+    !payload.peer ||
+    typeof payload.cid !== "string" ||
+    !/^[0-9a-f]{32}$/.test(payload.cid) ||
+    typeof payload.status !== "string" ||
+    !VERIFICATION_STATUS.has(payload.status) ||
+    (payload.updatedAt !== null && typeof payload.updatedAt !== "string")
+  ) {
+    throw new Error("invalid verification-update claims");
+  }
+  return {
+    userId: payload.sub,
+    peerId: payload.peer,
+    conversationId: payload.cid,
+    status: payload.status as VerificationUpdateClaims["status"],
+    updatedAt: (payload.updatedAt as string | null) ?? null,
+  };
 }
