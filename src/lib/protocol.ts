@@ -22,6 +22,11 @@ export const DELETE_USER_AUDIENCE = "privatechat:delete-user";
 
 /** JWT audience for the server-to-server "this account changed its @username" call. */
 export const RENAME_USER_AUDIENCE = "privatechat:rename-user";
+/**
+ * Server-to-server: a conversation's verification state changed; the lobby
+ * tells both participants' open pages (see src/lib/verification-api.ts).
+ */
+export const VERIFICATION_UPDATE_AUDIENCE = "privatechat:verification-updated";
 
 /** An established conversation between the local user and a peer. */
 export type Conversation = {
@@ -119,6 +124,17 @@ export type LobbyServerMessage =
   | { type: "conversation:removed"; conversationId: string; reason: "deleted" }
   /** Someone (possibly me) changed their @username. */
   | { type: "user:renamed"; user: PresenceUser }
+  /**
+   * A conversation's verification changed (a code was generated, revoked or
+   * entered). Only a hint to re-read /api/conversations/.../verification/status;
+   * it never carries a code.
+   */
+  | {
+      type: "conversation:verification-updated";
+      conversationId: string;
+      status: "NOT_VERIFIED" | "PARTIALLY_VERIFIED" | "MUTUALLY_VERIFIED";
+      updatedAt: string | null;
+    }
   | { type: "error"; message: string };
 
 /* --------------------------- Conversation ------------------------------ */

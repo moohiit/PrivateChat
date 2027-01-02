@@ -21,6 +21,7 @@ import {
 import { putConversationKey, getConversationKey } from "@/lib/crypto/keystore";
 import { getUnlockedKey } from "@/lib/crypto/session-key";
 import { setCachedUsername } from "@/lib/client/profile";
+import { emitVerificationUpdated } from "@/lib/client/verification";
 import {
   loadConversations,
   saveConversation,
@@ -610,6 +611,9 @@ export function LobbyProvider({
 
       // A changed @username: cached profiles (headers, cards) follow it.
       if (msg.type === "user:renamed") setCachedUsername(msg.user.userId, msg.user.username);
+
+      // Verification changed: the open chat re-reads the status API.
+      if (msg.type === "conversation:verification-updated") emitVerificationUpdated(msg.conversationId);
 
       // Decrypt previews (side-effect; key may already be available).
       if (msg.type === "conversations:snapshot") {

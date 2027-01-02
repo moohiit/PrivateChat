@@ -407,6 +407,31 @@ export class LobbyServer extends Server<Env> {
    * queued notices, block lists, the online list) and whoever can see the
    * name is told.
    */
+  /**
+   * Called by the Worker's /internal/verification-updated: a conversation's
+   * verification changed. Both participants' open pages are told to re-read
+   * the status API; nothing is queued for offline users, who read it when
+   * they next open the chat. Skipped unless the two are still connected.
+   */
+  async notifyVerification(c: {
+    userId: string;
+    peerId: string;
+    conversationId: string;
+    status: "NOT_VERIFIED" | "PARTIALLY_VERIFIED" | "MUTUALLY_VERIFIED";
+    updatedAt: string | null;
+  }): Promise<boolean> {
+    if (!(await this.isContact(c.userId, c.peerId))) return false;
+    const msg: LobbyServerMessage = {
+      type: "conversation:verification-updated",
+      conversationId: c.conversationId,
+      status: c.status,
+      updatedAt: c.updatedAt,
+    };
+    this.sendToUser(c.userId, msg);
+    this.sendToUser(c.peerId, msg);
+    return true;
+  }
+
   async renameUser(userId: string, username: string): Promise<void> {
     const tell = new Set<string>([userId]);
     const swap = (u: PresenceUser): PresenceUser =>

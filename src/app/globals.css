@@ -447,13 +447,22 @@ html.theme-switching::view-transition-new(root) {
 @keyframes countdown-sweep { to { transform: rotate(360deg); } }
 .countdown-sweep { animation: countdown-sweep 60s linear infinite; }
 
+/* Conversation verification: the header shield pops when its state changes. */
+@keyframes verify-pop {
+  0% { transform: scale(0.7); opacity: 0.4; }
+  60% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1); }
+}
+.verify-pop { animation: verify-pop 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+
 @media (prefers-reduced-motion: reduce) {
   .menu-pop[data-state],
   .menu-page-forward,
   .menu-page-back,
   .banner-in,
   .countdown-in,
-  .countdown-sweep { animation: none; }
+  .countdown-sweep,
+  .verify-pop { animation: none; }
 }
 
 /* Chat themes (Chat options › Chat theme): recolour your bubbles, the send

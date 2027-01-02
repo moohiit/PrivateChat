@@ -22,6 +22,8 @@ import TimerPicker from "@/components/timer/TimerPicker";
 import ChatMenu from "@/components/chat/ChatMenu";
 import ContactSheet from "@/components/chat/ContactSheet";
 import DisappearCountdown from "@/components/chat/DisappearCountdown";
+import VerificationPanel, { VERIFY_COLOR, VERIFY_TIP, VerificationIcon } from "@/components/chat/VerificationPanel";
+import { useVerification } from "@/lib/client/verification";
 import { setChatTheme, setMuted, useChatPrefs } from "@/lib/client/chat-prefs";
 import { formatDuration } from "@/lib/duration";
 import type { Conversation } from "@/lib/protocol";
@@ -147,8 +149,9 @@ export default function ChatView({
   onBack: () => void;
 }) {
   const { peer, conversationId } = conversation;
-  const { setBlocked, convoCrypto } = useLobby();
-  const canVerify = !!convoCrypto[conversationId]?.safetyNumber;
+  const { setBlocked } = useLobby();
+  const verification = useVerification(conversationId, peer.userId);
+  const verifyStatus = verification.data?.verification.status ?? null;
   const peerProfile = useProfile(peer.userId);
   const peerName = peerProfile?.displayName || peer.username;
   const {
@@ -186,6 +189,7 @@ export default function ChatView({
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [verifyOpen, setVerifyOpen] = useState(false);
   const [query, setQuery] = useState("");
   // Which match is shown, counted back from the newest one.
   const [matchBack, setMatchBack] = useState(0);
@@ -497,17 +501,19 @@ export default function ChatView({
               onOpenChange={setCardOpen}
               inChat
             />
-            {canVerify && (
-              <button
-                type="button"
-                onClick={() => goForward(router, profileHref(peer.userId, true))}
-                aria-label={`Verify safety number with @${peer.username}`}
-                title="Verify safety number"
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-strong hover:text-accent"
-              >
-                <ShieldCheck className="h-[1.15rem] w-[1.15rem]" aria-hidden />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setVerifyOpen((o) => !o)}
+              aria-label={`Verify this conversation with @${peer.username}`}
+              aria-expanded={verifyOpen}
+              title={verifyStatus ? VERIFY_TIP[verifyStatus] : "Verify this conversation"}
+              data-verification={verifyStatus ?? "unknown"}
+              className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors duration-300 hover:bg-surface-strong ${
+                verifyStatus ? VERIFY_COLOR[verifyStatus] : "text-muted"
+              } ${verifyOpen ? "bg-surface-strong" : ""}`}
+            >
+              <VerificationIcon status={verifyStatus} />
+            </button>
             <DisappearCountdown
               messages={messages}
               ttl={disappearTtl}
@@ -542,6 +548,18 @@ export default function ChatView({
           </>
         )}
       </header>
+
+      {verifyOpen && (
+        <VerificationPanel
+          conversationId={conversationId}
+          selfUserId={selfUserId}
+          peerUserId={peer.userId}
+          peerName={peerName}
+          v={verification}
+          onClose={() => setVerifyOpen(false)}
+          onSafetyNumber={() => goForward(router, profileHref(peer.userId, true))}
+        />
+      )}
 
       {searchOpen && (
         <div role="search" className="banner-in flex items-center gap-2 border-b border-border-soft px-4 py-2">

@@ -1,7 +1,4 @@
--- PrivateChat account registry (Turso / libSQL).
--- The only SQL database. It holds accounts (username, public key, passphrase
--- hash, profile) and encrypted key backups. Never message content, and never
--- an unwrapped private key.
+
 
 CREATE TABLE IF NOT EXISTS users (
   id           TEXT PRIMARY KEY,            -- opaque user id (e.g. uuid)
@@ -11,43 +8,23 @@ CREATE TABLE IF NOT EXISTS users (
   created_at   INTEGER NOT NULL            -- unix epoch millis
 );
 
--- Case-insensitive uniqueness/lookup on username.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_nocase
   ON users (username COLLATE NOCASE);
 
--- Public profile fields (optional). Like username/public_key these are public
--- identity data shown to peers — never message content. SQLite has no
--- "ADD COLUMN IF NOT EXISTS"; the migrator ignores duplicate-column errors.
 ALTER TABLE users ADD COLUMN display_name TEXT;
 ALTER TABLE users ADD COLUMN avatar TEXT;       -- small base64 data URL (webp)
 
--- What pwd_hash hashes: 1 = the passphrase (accounts from before the login
--- secret, upgraded at their next sign-in); 2 = the login secret derived in the
--- browser (src/lib/crypto/login-secret.ts), so the passphrase never reaches the
--- server. The app also adds this column on first use.
 ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 1;
 
--- Personal details, optional. Each is shown to others only while its switch
--- is on: show_personal for the date of birth, show_gender for the gender
--- (NULL on accounts from before it was separate: it then follows
--- show_personal). Otherwise only the account itself reads them. The app also adds these
--- columns on first use (src/lib/users.ts).
 ALTER TABLE users ADD COLUMN dob TEXT;            -- YYYY-MM-DD
 ALTER TABLE users ADD COLUMN gender TEXT;         -- male | female | trans | undisclosed
 ALTER TABLE users ADD COLUMN show_personal INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN show_gender INTEGER;
 
--- About: a short text everyone signed in can read, changed at most 3 times in
--- any 24 hours (about_edits is the JSON list of the times it changed).
 ALTER TABLE users ADD COLUMN about TEXT;
 ALTER TABLE users ADD COLUMN about_edits TEXT;
 
--- Encrypted key backup: the private key, wrapped client-side with a
--- PBKDF2(passphrase)->AES-GCM key, so another device can restore it. Only this
--- ciphertext is stored; the passphrase is not, and (for version 2 accounts) it
--- never reaches the server. Security rests on the passphrase: a strong one is
--- essential because this ciphertext is server-held and can be guessed against
--- offline.
+
 CREATE TABLE IF NOT EXISTS key_backups (
   user_id   TEXT PRIMARY KEY REFERENCES users(id),
   wrapped   TEXT NOT NULL,  -- base64 AES-GCM-wrapped PKCS8 private key
@@ -55,12 +32,6 @@ CREATE TABLE IF NOT EXISTS key_backups (
   iv        TEXT NOT NULL   -- base64 AES-GCM iv
 );
 
--- Recovery copy of the private key, for a forgotten passphrase. The browser
--- locks it with a key derived from the account's recovery code (HKDF label
--- "wrap"); the server never sees that key. It also derives an "auth" value
--- from the code (HKDF label "auth") and the server keeps only its Argon2id
--- hash, which it checks before handing the copy out. See
--- src/lib/crypto/recovery.ts. The routes also create this table on first use.
 CREATE TABLE IF NOT EXISTS recovery_keys (
   user_id     TEXT PRIMARY KEY REFERENCES users(id),
   auth_hash   TEXT NOT NULL,     -- Argon2id hash of the recovery auth value
@@ -70,10 +41,45 @@ CREATE TABLE IF NOT EXISTS recovery_keys (
   created_at  INTEGER NOT NULL   -- unix epoch millis
 );
 
--- Shared rate-limit windows (src/lib/rate-limit.ts): one row per hashed key.
--- Created on first use too.
 CREATE TABLE IF NOT EXISTS rate_limits (
   key    TEXT PRIMARY KEY,   -- SHA-256 of "<purpose>:<ip or user id>"
   count  INTEGER NOT NULL,
   reset  INTEGER NOT NULL    -- unix epoch millis when the window ends
 );
+
+CREATE TABLE IF NOT EXISTS chat_verification_challenges (
+  id              TEXT PRIMARY KEY,   -- random UUID
+  conversation_id TEXT NOT NULL,      -- the conversation id (HMAC of the pair)
+  generated_by    TEXT NOT NULL,      -- user who generated the code
+  intended_for    TEXT NOT NULL,      -- the other participant
+  code_hmac       TEXT NOT NULL,      -- HMAC-SHA-256 of the code (hex), never the code
+  status          TEXT NOT NULL CHECK (status IN ('PENDING','VERIFIED','EXPIRED','REVOKED','LOCKED')),
+  attempts        INTEGER NOT NULL DEFAULT 0,  -- wrong entries so far
+  max_attempts    INTEGER NOT NULL,
+  request_id      TEXT,               -- client request id, against double submits
+  expires_at      INTEGER NOT NULL,   -- unix epoch millis (UTC)
+  verified_at     INTEGER,
+  revoked_at      INTEGER,
+  created_at      INTEGER NOT NULL,
+  CHECK (generated_by <> intended_for)
+);
+CREATE INDEX IF NOT EXISTS cvc_direction ON chat_verification_challenges (conversation_id, generated_by, created_at);
+CREATE INDEX IF NOT EXISTS cvc_intended ON chat_verification_challenges (intended_for);
+CREATE INDEX IF NOT EXISTS cvc_status_expiry ON chat_verification_challenges (status, expires_at);
+-- At most one waiting code per conversation and direction.
+CREATE UNIQUE INDEX IF NOT EXISTS cvc_one_pending ON chat_verification_challenges (conversation_id, generated_by) WHERE status = 'PENDING';
+CREATE UNIQUE INDEX IF NOT EXISTS cvc_request ON chat_verification_challenges (generated_by, request_id) WHERE request_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS chat_verification_records (
+  id                TEXT PRIMARY KEY,
+  conversation_id   TEXT NOT NULL,
+  verifier_id       TEXT NOT NULL,    -- entered the code
+  code_generator_id TEXT NOT NULL,    -- generated the code
+  challenge_id      TEXT NOT NULL UNIQUE REFERENCES chat_verification_challenges(id),
+  verifier_key_fp   TEXT NOT NULL,    -- SHA-256 of the verifier's public key then
+  generator_key_fp  TEXT NOT NULL,    -- SHA-256 of the generator's public key then
+  verified_at       INTEGER NOT NULL,
+  status            TEXT NOT NULL CHECK (status IN ('VALID','RESET')),
+  CHECK (verifier_id <> code_generator_id)
+);
+CREATE INDEX IF NOT EXISTS cvr_direction ON chat_verification_records (conversation_id, code_generator_id, verifier_id, status);

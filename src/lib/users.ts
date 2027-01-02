@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { deleteVerificationRowsFor } from "./verification";
 import { ensureAuthVersionColumn } from "./account-auth";
 import { aboutAllowance, isGender, type Gender } from "./profile-fields";
 
@@ -241,6 +242,11 @@ export async function deleteUserRows(userId: string): Promise<void> {
     await db.execute({ sql: "DELETE FROM recovery_keys WHERE user_id = ?", args: [userId] });
   } catch {
     /* the table is created on first use; no table, no row */
+  }
+  try {
+    await deleteVerificationRowsFor(userId);
+  } catch {
+    /* the verification tables are created on first use too */
   }
   await db.batch(statements, "write");
 }
