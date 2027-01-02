@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import {
   announce,
   authorize,
@@ -45,7 +46,8 @@ export async function POST(req: Request, ctx: Ctx) {
 
   try {
     const challenge = await createChallenge(p, { secret, requestId: (requestId as string) ?? null });
-    void getVerificationState(p).then((s) => announce(p, s)).catch(() => {});
+    // after(): Vercel keeps the function alive for this once the answer is sent.
+    after(() => getVerificationState(p).then((s) => announce(p, s)).catch(() => {}));
     return ok({ challenge });
   } catch (err) {
     return failFrom(err);

@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { announce, authorize, fail, failFrom, limit, notConfigured, ok } from "@/lib/verification-api";
 import { isCodeFormat, validateChallenge, verificationSecret } from "@/lib/verification";
 
@@ -30,7 +31,7 @@ export async function POST(req: Request, ctx: Ctx) {
 
   try {
     const state = await validateChallenge(p, body.code, { secret });
-    void announce(p, state);
+    after(() => announce(p, state));
     const mine = state.directions.find((d) => d.verifierId === p.me && d.generatorId === p.peer);
     return ok({
       verification: {

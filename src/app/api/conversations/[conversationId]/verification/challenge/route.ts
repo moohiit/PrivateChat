@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { announce, authorize, fail, failFrom, limit, ok } from "@/lib/verification-api";
 import { getVerificationState, revokeChallenge } from "@/lib/verification";
 
@@ -22,7 +23,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
       return fail(404, "NO_ACTIVE_CHALLENGE", "You have no code waiting.");
     }
     const state = await getVerificationState(p);
-    void announce(p, state);
+    after(() => announce(p, state));
     return ok({ revoked: true, verification: state });
   } catch (err) {
     return failFrom(err);

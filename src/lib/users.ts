@@ -253,14 +253,22 @@ export async function deleteUserRows(userId: string): Promise<void> {
 
 export type KeyBackup = { wrapped: string; salt: string; iv: string };
 
+/**
+ * Store an account's first key backup. It never replaces one: a session alone
+ * must not be able to swap the backup (a copied cookie could otherwise lock the
+ * owner out of every new device). Replacing goes through replacePassphrase,
+ * which needs the current passphrase or the recovery code. Resolves to false
+ * when a backup already exists.
+ */
 export async function createKeyBackup(
   userId: string,
   backup: KeyBackup,
-): Promise<void> {
-  await db.execute({
-    sql: "INSERT OR REPLACE INTO key_backups (user_id, wrapped, salt, iv) VALUES (?, ?, ?, ?)",
+): Promise<boolean> {
+  const res = await db.execute({
+    sql: "INSERT INTO key_backups (user_id, wrapped, salt, iv) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO NOTHING",
     args: [userId, backup.wrapped, backup.salt, backup.iv],
   });
+  return res.rowsAffected > 0;
 }
 
 export async function getKeyBackup(userId: string): Promise<KeyBackup | null> {

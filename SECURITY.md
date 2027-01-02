@@ -54,6 +54,7 @@ Messages saved before this format have no additional data and their file details
 | Who is online; typing and read receipts | no | yes | no |
 | Contact list, unread counts, unanswered chat requests | no | yes | no |
 | Username, display name, avatar, public key | yes | user ids and usernames | yes |
+| Six-digit code checks: who checked whose code in which conversation, and when (the codes themselves are kept only as an HMAC) | yes | that a check happened, and the result | yes: kept until either key changes or an account is deleted; unused codes for 7 days |
 | Passphrase | no (the login secret in transit; only from accounts not yet upgraded, once) | no | an Argon2id hash of the login secret |
 | Private key | only the wrapped copy | no | only the wrapped copy |
 
@@ -66,6 +67,8 @@ Messages saved before this format have no additional data and their file details
 A server that hands out public keys could hand out its own instead and sit in the middle. Two mechanisms make that visible.
 
 **Safety number.** Each chat has a 60-digit number, a hash of the two public keys. It is computed on your device from your own public key as stored in your browser (not a copy fetched from the server) and the key pinned for your contact. If you and your contact read the same number to each other over another channel, neither key was swapped. A server cannot make the two numbers agree by lying about keys, because each side uses its own local key. The number says nothing about a compromised device, and nothing compares it for you: you have to do it.
+
+**Six-digit codes.** From a conversation row, one person can generate a six-digit code, read it out on a call or in an SMS, and the other enters it. The code is made and checked by the Vercel app, which stores only an HMAC of it (keyed by `VERIFICATION_CODE_SECRET`), locks it after 5 wrong tries and lets it expire after 5 minutes. A match shows that whoever is signed in to the other account received the code through that channel. It does not show who holds the encryption keys: the server makes the code and decides the result from its own copy of the public keys, so a server that swapped keys could also report a match. The panel says this and links to the safety number, which is the check a server cannot fake. (A short code that is safe against a dishonest server needs a commitment step, as in Matrix's SAS verification; a code derived directly from the two keys is not, because a server can generate key pairs until six digits match.)
 
 **Pinned keys (trust on first use).** The first public key your device sees for a contact is saved in IndexedDB. Every later session compares what the server returns with that pin. If it differs, the new key is not used: no conversation key is derived, the chat cannot be opened, and a warning shows the safety number for the new key. Messages flow again only after you accept it. PrivateChat has no key rotation, so a changed key should not occur in normal use. Pins are per browser; a new device starts with none and trusts the first key it is given, which is why comparing safety numbers still matters.
 

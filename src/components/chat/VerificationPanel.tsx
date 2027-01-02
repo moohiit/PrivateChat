@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { Copy, KeyRound, Loader2, RefreshCw, Shield, ShieldCheck, ShieldHalf, X } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -33,10 +34,14 @@ export function VerificationIcon({
   return <Icon key={status ?? "none"} className={`verify-pop ${className}`} aria-hidden />;
 }
 
+// What a code check shows: the person on the other end received the code you
+// shared by phone or SMS. The server makes and checks the code, so it cannot
+// show who holds the encryption keys; only the safety number can. The wording
+// says no more than that.
 export const VERIFY_TIP: Record<ConversationVerificationStatus, string> = {
-  NOT_VERIFIED: "Conversation not verified",
-  PARTIALLY_VERIFIED: "One participant has completed verification",
-  MUTUALLY_VERIFIED: "Both participants have verified this conversation",
+  NOT_VERIFIED: "No code checked yet",
+  PARTIALLY_VERIFIED: "One of you has entered the other's code",
+  MUTUALLY_VERIFIED: "You have both entered each other's code",
 };
 
 export const VERIFY_COLOR: Record<ConversationVerificationStatus, string> = {
@@ -50,7 +55,9 @@ type Tab = "generate" | "validate";
 /**
  * Opened from the shield on a conversation row (channels page). Generate shows a
  * six-digit code to read to the other person over a call or SMS; Validate
- * takes the code they read to you. The server checks everything.
+ * takes the code they read to you. The server makes and checks the codes, so
+ * this shows who received a code, not who holds the encryption keys: the
+ * panel says so and points to the safety number, which is checked on-device.
  */
 export default function VerificationPanel({
   conversationId,
@@ -87,7 +94,13 @@ export default function VerificationPanel({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold tracking-tight">Verify this conversation</h2>
             <p className="mt-0.5 text-xs leading-relaxed text-muted">
-              You can verify by encrypted code: Generate → Share → Validate and start chatting.
+              One of you generates a six-digit code and reads it out on a call or in an SMS; the other
+              enters it here. The server checks the code, so this shows who got it, not who holds the
+              encryption keys. To check the keys,{" "}
+              <Link href={`/u/${encodeURIComponent(peerUserId)}#verify`} className="underline underline-offset-2">
+                compare safety numbers
+              </Link>
+              .
             </p>
           </div>
           <button
@@ -480,7 +493,7 @@ function ValidatePane({
       {success && (
         <p role="status" className="banner-in flex items-center justify-center gap-1.5 text-xs font-medium text-accent">
           <ShieldCheck className="verify-pop h-4 w-4" aria-hidden />
-          Verified. You confirmed {peerName}&apos;s code.
+          Code confirmed. You entered {peerName}&apos;s code.
         </p>
       )}
     </div>
