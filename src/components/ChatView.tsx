@@ -147,7 +147,8 @@ export default function ChatView({
   onBack: () => void;
 }) {
   const { peer, conversationId } = conversation;
-  const { setBlocked } = useLobby();
+  const { setBlocked, convoCrypto } = useLobby();
+  const canVerify = !!convoCrypto[conversationId]?.safetyNumber;
   const peerProfile = useProfile(peer.userId);
   const peerName = peerProfile?.displayName || peer.username;
   const {
@@ -496,6 +497,17 @@ export default function ChatView({
               onOpenChange={setCardOpen}
               inChat
             />
+            {canVerify && (
+              <button
+                type="button"
+                onClick={() => goForward(router, profileHref(peer.userId, true))}
+                aria-label={`Verify safety number with @${peer.username}`}
+                title="Verify safety number"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-strong hover:text-accent"
+              >
+                <ShieldCheck className="h-[1.15rem] w-[1.15rem]" aria-hidden />
+              </button>
+            )}
             <DisappearCountdown
               messages={messages}
               ttl={disappearTtl}

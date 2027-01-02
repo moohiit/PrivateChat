@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { BellOff, Loader2, Search } from "lucide-react";
+import { BellOff, Loader2, Search, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import {
   useLobby,
@@ -14,8 +14,7 @@ import Avatar from "@/components/Avatar";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useProfile } from "@/lib/client/profile";
 import { openChat } from "@/lib/client/chat-route";
-import { goForward } from "@/lib/client/nav";
-import PeerCard, { profileHref } from "@/components/PeerCard";
+import PeerCard from "@/components/PeerCard";
 import { AvatarMorph } from "@/components/PageTransition";
 import { useChatPrefs } from "@/lib/client/chat-prefs";
 import type { Conversation, SaveRequestState } from "@/lib/protocol";
@@ -212,22 +211,22 @@ function OnlineCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
             return (
               <li
                 key={u.userId}
-                className="flex items-center justify-between gap-2 rounded-lg bg-surface-strong px-3 py-2.5"
+                className="relative flex items-center justify-between gap-2 rounded-lg bg-surface-strong px-3 py-2.5"
               >
-                <OnlinePeer userId={u.userId} username={u.username} />
-                {convo ? (
+                {convo && (
+                  // Someone you already chat with: the whole row opens it.
                   <button
+                    type="button"
                     onClick={() => onOpen(convo)}
-                    disabled={
-                      convoCrypto[convo.conversationId]?.status !== "ready"
-                    }
-                    className="btn-accent rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-                  >
-                    {convoCrypto[convo.conversationId]?.status === "ready"
-                      ? "Open"
-                      : "…"}
-                  </button>
-                ) : sentTo.includes(u.userId) ? (
+                    disabled={convoCrypto[convo.conversationId]?.status !== "ready"}
+                    aria-label={`Open chat with @${u.username}`}
+                    className="absolute inset-0 rounded-lg transition-colors enabled:cursor-pointer enabled:hover:bg-foreground/[0.04] enabled:active:bg-foreground/[0.07] disabled:cursor-default"
+                  />
+                )}
+                <span className="pointer-events-none min-w-0">
+                  <OnlinePeer userId={u.userId} username={u.username} />
+                </span>
+                {convo ? null : sentTo.includes(u.userId) ? (
                   <span className="text-xs text-faint">requested</span>
                 ) : (
                   <button
@@ -340,7 +339,6 @@ function ConversationRow({
 }) {
   const [open, setOpen] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
-  const router = useRouter();
   const profile = useProfile(userId);
   const name = profile?.displayName || username;
   const status = crypto?.status ?? "deriving";
@@ -368,13 +366,23 @@ function ConversationRow({
 
   return (
     <li className="rounded-lg bg-surface-strong px-3 py-2.5">
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="relative flex items-center justify-between gap-3">
+        {/* The whole row opens the chat: this button is stretched under the
+            row, and the picture and Verify sit above it with their own jobs. */}
+        <button
+          type="button"
+          data-open-row
+          onClick={onOpen}
+          disabled={status !== "ready"}
+          aria-label={`Open chat with ${name}`}
+          className="absolute -inset-x-3 -inset-y-2.5 rounded-lg transition-colors enabled:cursor-pointer enabled:hover:bg-foreground/[0.04] enabled:active:bg-foreground/[0.07] disabled:cursor-default"
+        />
+        <span className="pointer-events-none flex min-w-0 flex-1 items-center gap-2.5">
           <button
             type="button"
             onClick={() => setCardOpen(true)}
             aria-label={`See ${name}'s picture`}
-            className="relative shrink-0 rounded-full transition-transform duration-200 hover:scale-105 active:scale-95"
+            className="pointer-events-auto relative shrink-0 rounded-full transition-transform duration-200 hover:scale-105 active:scale-95"
           >
             <AvatarMorph userId={userId}>
               <Avatar name={name} avatar={profile?.avatar} size={38} />
@@ -388,14 +396,9 @@ function ConversationRow({
           </button>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => goForward(router, profileHref(userId))}
-                title={`View @${username}'s profile`}
-                className={`truncate text-left text-sm decoration-accent/60 underline-offset-2 hover:underline ${unread > 0 ? "font-semibold" : ""}`}
-              >
+              <span className={`truncate text-sm ${unread > 0 ? "font-semibold" : ""}`}>
                 {name}
-              </button>
+              </span>
               {muted && (
                 <BellOff className="h-3 w-3 shrink-0 text-faint" aria-label="muted" />
               )}
@@ -411,7 +414,7 @@ function ConversationRow({
             </span>
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-2">
+        <span className="pointer-events-none flex shrink-0 items-center gap-2">
           {unread > 0 && (
             <span
               aria-label={`${unread} unread`}
@@ -422,19 +425,20 @@ function ConversationRow({
           )}
           {status === "ready" && crypto?.safetyNumber && (
             <button
+              type="button"
               onClick={() => setOpen((v) => !v)}
-              className="btn-ghost rounded-md px-2 py-1 text-xs"
+              aria-label={open ? "Hide safety number" : "Verify safety number"}
+              aria-expanded={open}
+              title={open ? "Hide safety number" : "Verify safety number"}
+              className={`pointer-events-auto relative grid h-8 w-8 place-items-center rounded-full transition-colors ${
+                open
+                  ? "bg-accent/15 text-accent"
+                  : "text-muted hover:bg-bg/60 hover:text-accent"
+              }`}
             >
-              {open ? "Hide" : "Verify"}
+              <ShieldCheck className="h-4 w-4" aria-hidden />
             </button>
           )}
-          <button
-            onClick={onOpen}
-            disabled={status !== "ready"}
-            className="btn-accent rounded-md px-3 py-1 text-xs font-semibold disabled:opacity-50"
-          >
-            Open
-          </button>
         </span>
       </div>
 
