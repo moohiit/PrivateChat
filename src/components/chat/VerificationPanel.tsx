@@ -48,7 +48,7 @@ export const VERIFY_COLOR: Record<ConversationVerificationStatus, string> = {
 type Tab = "generate" | "validate";
 
 /**
- * Opened from the header icon, under the chat header. Generate shows a
+ * Opened from the shield on a conversation row (channels page). Generate shows a
  * six-digit code to read to the other person over a call or SMS; Validate
  * takes the code they read to you. The server checks everything.
  */
@@ -60,6 +60,7 @@ export default function VerificationPanel({
   v,
   onClose,
   onSafetyNumber,
+  className = "banner-in mt-3 rounded-lg border border-border-soft bg-inset p-3",
 }: {
   conversationId: string;
   selfUserId: string;
@@ -68,6 +69,7 @@ export default function VerificationPanel({
   v: UseVerification;
   onClose: () => void;
   onSafetyNumber: () => void;
+  className?: string;
 }) {
   const data = v.data;
   const [tab, setTab] = useState<Tab | null>(() =>
@@ -81,9 +83,9 @@ export default function VerificationPanel({
   return (
     <section
       aria-label="Verify this conversation"
-      className="banner-in border-b border-border-soft bg-surface/60 px-4 py-3 backdrop-blur-sm"
+      className={className}
     >
-      <div className="mx-auto flex max-w-xl flex-col gap-3">
+      <div className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold tracking-tight">Verify this conversation</h2>

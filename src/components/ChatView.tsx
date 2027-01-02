@@ -22,7 +22,7 @@ import TimerPicker from "@/components/timer/TimerPicker";
 import ChatMenu from "@/components/chat/ChatMenu";
 import ContactSheet from "@/components/chat/ContactSheet";
 import DisappearCountdown from "@/components/chat/DisappearCountdown";
-import VerificationPanel, { VERIFY_COLOR, VERIFY_TIP, VerificationIcon } from "@/components/chat/VerificationPanel";
+import { VERIFY_COLOR, VERIFY_TIP, VerificationIcon } from "@/components/chat/VerificationPanel";
 import { useVerification } from "@/lib/client/verification";
 import { setChatTheme, setMuted, useChatPrefs } from "@/lib/client/chat-prefs";
 import { formatDuration } from "@/lib/duration";
@@ -189,7 +189,6 @@ export default function ChatView({
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [verifyOpen, setVerifyOpen] = useState(false);
   const [query, setQuery] = useState("");
   // Which match is shown, counted back from the newest one.
   const [matchBack, setMatchBack] = useState(0);
@@ -501,19 +500,19 @@ export default function ChatView({
               onOpenChange={setCardOpen}
               inChat
             />
-            <button
-              type="button"
-              onClick={() => setVerifyOpen((o) => !o)}
-              aria-label={`Verify this conversation with @${peer.username}`}
-              aria-expanded={verifyOpen}
-              title={verifyStatus ? VERIFY_TIP[verifyStatus] : "Verify this conversation"}
+            {/* Status only: codes are generated and checked from the row on the
+                channels page. */}
+            <span
+              role="img"
+              aria-label={verifyStatus ? VERIFY_TIP[verifyStatus] : "Checking verification"}
+              title={verifyStatus ? VERIFY_TIP[verifyStatus] : "Checking verification"}
               data-verification={verifyStatus ?? "unknown"}
-              className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors duration-300 hover:bg-surface-strong ${
+              className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors duration-300 ${
                 verifyStatus ? VERIFY_COLOR[verifyStatus] : "text-muted"
-              } ${verifyOpen ? "bg-surface-strong" : ""}`}
+              }`}
             >
               <VerificationIcon status={verifyStatus} />
-            </button>
+            </span>
             <DisappearCountdown
               messages={messages}
               ttl={disappearTtl}
@@ -548,18 +547,6 @@ export default function ChatView({
           </>
         )}
       </header>
-
-      {verifyOpen && (
-        <VerificationPanel
-          conversationId={conversationId}
-          selfUserId={selfUserId}
-          peerUserId={peer.userId}
-          peerName={peerName}
-          v={verification}
-          onClose={() => setVerifyOpen(false)}
-          onSafetyNumber={() => goForward(router, profileHref(peer.userId, true))}
-        />
-      )}
 
       {searchOpen && (
         <div role="search" className="banner-in flex items-center gap-2 border-b border-border-soft px-4 py-2">

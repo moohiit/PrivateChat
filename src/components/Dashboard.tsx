@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { BellOff, Loader2, Search, ShieldCheck } from "lucide-react";
+import { BellOff, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import {
   useLobby,
@@ -19,6 +19,8 @@ import PeerCard, { profileHref } from "@/components/PeerCard";
 import { AvatarMorph } from "@/components/PageTransition";
 import { useChatPrefs } from "@/lib/client/chat-prefs";
 import type { Conversation, SaveRequestState } from "@/lib/protocol";
+import VerificationPanel, { VERIFY_COLOR, VERIFY_TIP, VerificationIcon } from "@/components/chat/VerificationPanel";
+import { useVerification } from "@/lib/client/verification";
 
 /**
  * The home page for a signed-in user: a username search to start a new chat,
@@ -286,6 +288,7 @@ function ConversationsCard({ onOpen }: { onOpen: (c: Conversation) => void }) {
           {sorted.map((c) => (
             <ConversationRow
               key={c.conversationId}
+              conversationId={c.conversationId}
               userId={c.peer.userId}
               username={c.peer.username}
               crypto={convoCrypto[c.conversationId]}
@@ -314,6 +317,7 @@ const CRYPTO_LABEL: Record<string, { text: string; color: string }> = {
 };
 
 function ConversationRow({
+  conversationId,
   userId,
   username,
   crypto,
@@ -326,6 +330,7 @@ function ConversationRow({
   onOpen,
   onAcceptKey,
 }: {
+  conversationId: string;
   userId: string;
   username: string;
   crypto?: { status: string; safetyNumber?: string };
@@ -346,6 +351,10 @@ function ConversationRow({
   const status = crypto?.status ?? "deriving";
   const badge = CRYPTO_LABEL[status] ?? CRYPTO_LABEL.deriving;
   const unread = activity?.unread ?? 0;
+  // One read per row plus live pushes; the timer runs only while the panel is open.
+  const verification = useVerification(conversationId, userId, { live: open });
+  const verifyStatus = verification.data?.verification.status ?? null;
+  const verifyTip = verifyStatus ? VERIFY_TIP[verifyStatus] : "Verify this conversation";
 
   let preview: string;
   let previewColor = unread > 0 ? "text-foreground" : "text-faint";
@@ -431,20 +440,19 @@ function ConversationRow({
               {unread > 99 ? "99+" : unread}
             </span>
           )}
-          {status === "ready" && crypto?.safetyNumber && (
+          {status === "ready" && (
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
-              aria-label={open ? "Hide safety number" : "Verify safety number"}
+              aria-label={`Verify this conversation with @${username}`}
               aria-expanded={open}
-              title={open ? "Hide safety number" : "Verify safety number"}
-              className={`pointer-events-auto relative grid h-8 w-8 place-items-center rounded-full transition-colors ${
-                open
-                  ? "bg-accent/15 text-accent"
-                  : "text-muted hover:bg-bg/60 hover:text-accent"
-              }`}
+              title={verifyTip}
+              data-verification={verifyStatus ?? "unknown"}
+              className={`pointer-events-auto relative grid h-8 w-8 place-items-center rounded-full transition-colors duration-300 ${
+                verifyStatus ? VERIFY_COLOR[verifyStatus] : "text-muted"
+              } ${open ? "bg-accent/15" : "hover:bg-bg/60"}`}
             >
-              <ShieldCheck className="h-4 w-4" aria-hidden />
+              <VerificationIcon status={verifyStatus} className="h-4 w-4" />
             </button>
           )}
         </span>
@@ -494,19 +502,16 @@ function ConversationRow({
         </div>
       )}
 
-      {open && status === "ready" && crypto?.safetyNumber && (
-        <div className="mt-3 rounded-lg border border-border-soft bg-inset p-3">
-          <p className="mb-2 text-xs leading-relaxed text-faint">
-            Compare this number with @{username} over another channel (a call,
-            in person). It is computed on this device from your own key and the
-            key saved for @{username}. If you both see the same number, the
-            server did not swap either key. It says nothing about a
-            compromised device.
-          </p>
-          <p className="identifier break-words text-sm leading-relaxed tracking-wide text-accent">
-            {crypto.safetyNumber}
-          </p>
-        </div>
+      {open && status === "ready" && (
+        <VerificationPanel
+          conversationId={conversationId}
+          selfUserId={selfUserId}
+          peerUserId={userId}
+          peerName={name}
+          v={verification}
+          onClose={() => setOpen(false)}
+          onSafetyNumber={() => goForward(router, profileHref(userId, true))}
+        />
       )}
     </li>
   );
